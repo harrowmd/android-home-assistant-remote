@@ -1,4 +1,4 @@
-package com.manytwo.hakeypad
+package com.manytwo.haremote
 
 import android.content.ContentValues
 import android.content.Context
@@ -14,20 +14,20 @@ import java.util.concurrent.Executors
 
 /**
  * A thorough debug log in the phone's shared Documents folder, so it can be read with any
- * file manager or copied off the phone: Documents/HAKeypad/ha-keypad-log.txt.
+ * file manager or copied off the phone: Documents/HARemote/ha-remote-log.txt.
  *
  * Written through MediaStore, which needs no storage permission on Android 10 and newer
  * (an app may always write its own files there). Lines are written on a background thread.
- * When the file passes 4 MB it is renamed ha-keypad-log-old.txt (replacing the older one)
+ * When the file passes 4 MB it is renamed ha-remote-log-old.txt (replacing the older one)
  * and a new file is started. If Documents can't be used, it falls back to the app's own
- * folder (Android/data/com.manytwo.hakeypad/files/).
+ * folder (Android/data/com.manytwo.haremote/files/).
  *
  * Never put the token in here.
  */
 object DebugLog {
-    const val DIR = "Documents/HAKeypad/"
-    const val NAME = "ha-keypad-log.txt"
-    private const val OLD_NAME = "ha-keypad-log-old.txt"
+    const val DIR = "Documents/HARemote/"
+    const val NAME = "ha-remote-log.txt"
+    private const val OLD_NAME = "ha-remote-log-old.txt"
     private const val MAX_BYTES = 4_000_000L
 
     private val io = Executors.newSingleThreadExecutor()
@@ -50,7 +50,7 @@ object DebugLog {
     }
 
     fun add(tag: String, msg: String) {
-        Log.i("HAKeypad.$tag", msg)
+        Log.i("HARemote.$tag", msg)
         val line = "${fmt.format(Date())}  ${tag.padEnd(5)} $msg\n"
         io.execute { write(line) }
     }
@@ -76,7 +76,7 @@ object DebugLog {
     private fun open() {
         val ctx = app ?: return
         uri = try { find(NAME) ?: create(NAME) } catch (e: Exception) {
-            Log.w("HAKeypad.Log", "Documents not usable: $e"); null
+            Log.w("HARemote.Log", "Documents not usable: $e"); null
         }
         if (uri != null) {
             written = size(uri!!)
@@ -105,7 +105,7 @@ object DebugLog {
             written += bytes.size
         } catch (e: Exception) {
             // The file may have been deleted by the user: start a new one next time.
-            Log.w("HAKeypad.Log", "write failed: $e")
+            Log.w("HARemote.Log", "write failed: $e")
             uri = null; fallback = null
         }
     }
@@ -132,7 +132,7 @@ object DebugLog {
 
     private fun collection(): Uri = MediaStore.Files.getContentUri("external")
 
-    /** Our own file with this name in Documents/HAKeypad, if there is one. */
+    /** Our own file with this name in Documents/HARemote, if there is one. */
     private fun find(name: String): Uri? {
         val ctx = app ?: return null
         val c = collection()
@@ -161,6 +161,6 @@ object DebugLog {
 
     fun deviceLine(ctx: Context): String {
         val v = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "?" }
-        return "HA Keypad $v on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        return "HA Remote $v on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
     }
 }

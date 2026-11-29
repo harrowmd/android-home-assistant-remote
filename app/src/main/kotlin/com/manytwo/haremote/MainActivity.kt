@@ -1,0 +1,683 @@
+package com.manytwo.haremote
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.math.abs
+
+/**
+ * The remote. Portrait, one screen: device + link at the top, then power/input/keyboard,
+ * app buttons, the arrow pad (or swipe pad), back/home, volume / media / channel, and a
+ * keyboard panel that opens by itself when a text box on the TV wants typing.
+ */
+
+/** How long a big-change button (app, input, power) must be held. */
+private const val HOLD_MS = 650L
+/** Brightness of buttons while the TV is off. */
+private const val DIM = 0.22f
+/** How long "Switching to …" stays up: the TV is slow to switch. */
+private const val SWITCH_MS = 10_000L
+private const val REQ_SETTINGS = 1
+
+class MainActivity : Activity(), Controller.Ui {
+
+    private lateinit var prefs: Prefs
+    private lateinit var ctl: Controller
+    private val main = Handler(Looper.getMainLooper())
+
+    private lateinit var deviceName: TextView
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var nowPlaying: TextView
+    private lateinit var powerBtn: TextView
+    private lateinit var appsRow: LinearLayout
+    private lateinit var padHolder: FrameLayout
+    private lateinit var chText: TextView
+    private lateinit var screen: FrameLayout
+    private lateinit var bubble: TextView
+    private val hideBubble = Runnable { bubble.animate().alpha(0f).setDuration(200).withEndAction { bubble.visibility = View.GONE } }
+    private lateinit var kbPanel: LinearLayout
+    private lateinit var kbEdit: EditText
+    private lateinit var kbLabel: TextView
+    private lateinit var volText: TextView
+    private var settingText = false        // true while we copy the TV's text in (don't echo it back)
+    private var sentText = ""              // what the TV's text box holds, as far as we know
+
+    private val dp get() = resources.displayMetrics.density
+    private fun Int.dp() = (this * dp).toInt()
+
+    // Colours
+    private val cBg = Color.parseColor("#101214")
+    private val cKey = Color.parseColor("#2C3136")
+    private val cKeyText = Color.parseColor("#E8EAED")
+    private val cDim = Color.parseColor("#8A9096")
+    private val cAccent = Color.parseColor("#FFB300")
+    private val cPower = Color.parseColor("#C62828")
+
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        DebugLog.init(this)
+        AtvTls.init(this); AdbShell.init(this)
+        DebugLog.add("APP", DebugLog.deviceLine(this))
+        prefs = Prefs(this)
+        ctl = Controller(prefs, this)
+        window.statusBarColor = cBg
+        window.navigationBarColor = cBg
+        setContentView(withBubble(build()).also { keepClearOfBars(it) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val d = prefs.current()
+        deviceName.text = d?.name ?: "No device"
+        buildApps()
+        buildPad()
+        ctl.start(d)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        netCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { main.post { ctl.networkBack() } }
+        }.also { cm.registerDefaultNetworkCallback(it) }
+        if (prefs.devices.isEmpty()) main.postDelayed({ if (!isFinishing) openSettings() }, 600)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ctl.stop()
+        netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        netCallback = null
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    private fun build(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cBg)
+            setPadding(12.dp(), 8.dp(), 12.dp(), 8.dp())
+        }
+
+        // Top: device (tap to switch) · link · settings
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        deviceName = TextView(this).apply {
+            textSize = 22f; setTextColor(cKeyText); typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setOnClickListener { chooseDevice() }
+        }
+        top.addView(deviceName, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        statusDot = View(this).apply { background = round(cDim, 6.dp().toFloat()) }
+        top.addView(statusDot, LinearLayout.LayoutParams(12.dp(), 12.dp()).apply { marginEnd = 6.dp() })
+        statusText = TextView(this).apply { textSize = 13f; setTextColor(cDim); maxLines = 1 }
+        top.addView(statusText)
+        val gear = TextView(this).apply {
+            text = "⚙"; textSize = 24f; setTextColor(cKeyText); gravity = Gravity.CENTER
+            setOnClickListener { openSettings() }
+        }
+        top.addView(gear, LinearLayout.LayoutParams(48.dp(), 48.dp()))
+        root.addView(top)
+
+        nowPlaying = TextView(this).apply {
+            textSize = 13f; setTextColor(cDim); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        root.addView(nowPlaying)
+
+        // Power · Input · (gap) · Home
+        val row1 = row()
+        val pw = glyph("⏻", "Power")
+        powerBtn = held(pw, if (pw == "Power") 15f else 24f, cPower, "turn the TV on or off", dims = false) { powerPressed() }
+        row1.addView(powerBtn, weight())
+        row1.addView(held("Input", 15f, cKey, "choose an input") { chooseInput() }, weight())
+        row1.addView(View(this), weight())
+        row1.addView(held("⌂ Home", 15f, cKey, "go to the TV's home screen") { send(KeyEvent.KEYCODE_HOME) }, weight())
+        root.addView(row1, rowParams(52))
+
+        // App buttons (scroll sideways)
+        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        appsRow = LinearLayout(this)
+        hs.addView(appsRow)
+        root.addView(hs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 44.dp()).apply { topMargin = 8.dp() })
+
+        // Arrow pad / swipe pad: takes the room left
+        padHolder = FrameLayout(this)
+        root.addView(padHolder, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = 8.dp() })
+
+        // Back · Home · pad/swipe switch · Menu
+        val row2 = row()
+        row2.addView(key("↩ Back", KeyEvent.KEYCODE_BACK, size = 15f), weight())
+        row2.addView(action("⌨", 22f) { toggleKeyboard() }, weight())
+        row2.addView(action("123", 15f) { numberPad() }, weight())
+        row2.addView(action("Pad ⇄", 14f) { prefs.touchpad = !prefs.touchpad; buildPad() }, weight())
+        row2.addView(action("Options", 13f) { holdOk() }, weight())
+        root.addView(row2, rowParams(52))
+
+        // Volume | media | channel
+        val bottom = LinearLayout(this)
+        val vol = column()
+        vol.addView(key("+", KeyEvent.KEYCODE_VOLUME_UP, repeat = true, size = 26f), vweight())
+        volText = TextView(this).apply { text = "VOL"; textSize = 12f; setTextColor(cDim); gravity = Gravity.CENTER }
+        vol.addView(volText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 18.dp()))
+        vol.addView(key("−", KeyEvent.KEYCODE_VOLUME_DOWN, repeat = true, size = 26f), vweight())
+        bottom.addView(vol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
+        val media = column()
+        val m1 = row(); val m2 = row()
+        m1.addView(key(glyph("⏪", "◀◀"), KeyEvent.KEYCODE_MEDIA_REWIND, size = 20f), weight())
+        m1.addView(key(glyph("⏯", "▶ ❚❚"), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, size = 22f), weight())
+        m1.addView(key(glyph("⏩", "▶▶"), KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, size = 20f), weight())
+        m2.addView(key(glyph("⏮", "❚◀◀"), KeyEvent.KEYCODE_MEDIA_PREVIOUS, size = 20f), weight())
+        m2.addView(key(glyph("🔇", "Mute"), KeyEvent.KEYCODE_VOLUME_MUTE, size = 20f), weight())
+        m2.addView(key(glyph("⏭", "▶▶❚"), KeyEvent.KEYCODE_MEDIA_NEXT, size = 20f), weight())
+        media.addView(m1, vweight(0)); media.addView(m2, vweight(0))
+        bottom.addView(media, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2.2f))
+
+        val ch = column()
+        ch.addView(key("∧", KeyEvent.KEYCODE_CHANNEL_UP, repeat = true, size = 22f), vweight())
+        chText = TextView(this).apply { text = "CH"; textSize = 12f; setTextColor(cDim); gravity = Gravity.CENTER }
+        ch.addView(chText,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 18.dp()))
+        ch.addView(key("∨", KeyEvent.KEYCODE_CHANNEL_DOWN, repeat = true, size = 22f), vweight())
+        bottom.addView(ch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        root.addView(bottom, rowParams(128))
+
+        // Keyboard panel (hidden until wanted)
+        kbPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setPadding(0, 8.dp(), 0, 0)
+        }
+        kbLabel = TextView(this).apply { textSize = 13f; setTextColor(cDim) }
+        kbPanel.addView(kbLabel)
+        val kbRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        kbEdit = EditText(this).apply {
+            setTextColor(cKeyText); setHintTextColor(cDim); hint = "Type here: it appears on the TV"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, _, ev ->
+                // Some keyboards send Enter as a key (down + up) rather than the Go action: send once.
+                if (ev == null || ev.action == KeyEvent.ACTION_DOWN) ctl.key(KeyEvent.KEYCODE_ENTER)
+                true
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val now = s?.toString() ?: ""
+                    if (settingText) { sentText = now; return }
+                    if (!ctl.canType) { toast("Typing needs the Wi-Fi link to the TV"); return }
+                    // The TV types at its cursor: delete what changed, then type the new end.
+                    val same = now.commonPrefixWith(sentText).length
+                    repeat(sentText.length - same) { ctl.key(KeyEvent.KEYCODE_DEL) }
+                    ctl.text(now.substring(same))
+                    sentText = now
+                }
+            })
+        }
+        kbRow.addView(kbEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        kbRow.addView(action("⏎", 20f) { ctl.key(KeyEvent.KEYCODE_ENTER) }, LinearLayout.LayoutParams(52.dp(), 48.dp()))
+        kbRow.addView(action("✕", 18f) { hideKeyboard() }, LinearLayout.LayoutParams(48.dp(), 48.dp()).apply { marginStart = 4.dp() })
+        kbPanel.addView(kbRow)
+        root.addView(kbPanel)
+        return root
+    }
+
+    private fun buildApps() {
+        appsRow.removeAllViews()
+        for ((name, app) in prefs.appList()) {
+            val b = held(name, 14f, cKey, "open $name") {
+                if (ctl.launch(app)) toast("Switching to $name", SWITCH_MS) else toast("Not connected")
+            }
+            b.setPadding(14.dp(), 0, 14.dp(), 0)
+            appsRow.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginEnd = 6.dp() })
+        }
+    }
+
+    /** Arrow buttons around OK, or the swipe pad. */
+    private fun buildPad() {
+        padHolder.removeAllViews()
+        if (prefs.touchpad) {
+            padHolder.addView(SwipePad(this), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return
+        }
+        // 3 rows of 3 equal cells: blank ▲ blank / ◀ OK ▶ / blank ▼ blank
+        val g = column()
+        fun r(a: View?, b: View?, c: View?) {
+            val row = row()
+            for (v in listOf(a, b, c)) row.addView(v ?: View(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(4.dp(), 4.dp(), 4.dp(), 4.dp()) })
+            g.addView(row, vweight(0))
+        }
+        r(null, key("▲", KeyEvent.KEYCODE_DPAD_UP, repeat = true, size = 28f), null)
+        r(key("◀", KeyEvent.KEYCODE_DPAD_LEFT, repeat = true, size = 28f),
+          key("OK", KeyEvent.KEYCODE_DPAD_CENTER, long = true, bg = Color.parseColor("#3A4148"), size = 22f),
+          key("▶", KeyEvent.KEYCODE_DPAD_RIGHT, repeat = true, size = 28f))
+        r(null, key("▼", KeyEvent.KEYCODE_DPAD_DOWN, repeat = true, size = 28f), null)
+        // Keep it square and centred.
+        padHolder.addView(g, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        padHolder.post {
+            val sz = minOf(padHolder.width, padHolder.height)
+            if (sz > 0) g.layoutParams = FrameLayout.LayoutParams(sz, sz, Gravity.CENTER)
+        }
+    }
+
+    // ---------------------------------------------------------------- keys
+
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun weight() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(3.dp(), 3.dp(), 3.dp(), 3.dp()) }
+    /** Equal share of a column's height. */
+    private fun vweight(m: Int = 3) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(m.dp(), m.dp(), m.dp(), m.dp()) }
+    /** [sym] if this phone's font can draw it, else [fallback]. */
+    private fun glyph(sym: String, fallback: String) = if (android.graphics.Paint().hasGlyph(sym)) sym else fallback
+    private fun rowParams(h: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h.dp()).apply { topMargin = 6.dp() }
+
+    private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = r }
+
+    private fun styled(label: String, size: Float, bg: Int) = TextView(this).apply {
+        text = label; textSize = size; setTextColor(cKeyText); gravity = Gravity.CENTER
+        maxLines = 1; includeFontPadding = false
+        background = round(bg, 14.dp().toFloat())
+        isClickable = true; isHapticFeedbackEnabled = true
+    }
+
+    private fun buzz(v: View) { if (prefs.vibrate) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+
+    /** A button that runs [act]. */
+    private fun action(label: String, size: Float, act: () -> Unit) = styled(label, size, cKey).apply {
+        dimmable.add(this)
+        setOnClickListener { if (tvOff()) return@setOnClickListener; buzz(it); act() }
+    }
+
+    /**
+     * A button for something big (open an app, change input, power): it acts only when held
+     * for [HOLD_MS]; a quick tap just says "Hold to [what]".
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun held(label: String, size: Float, bg: Int, what: String, dims: Boolean = true, act: () -> Unit): TextView {
+        val v = styled(label, size, bg)
+        if (dims) dimmable.add(v)
+        var done = false
+        val fire = Runnable { done = true; v.alpha = 1f; v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); act() }
+        v.setOnTouchListener { view, e ->
+            if (dims && tvOff()) return@setOnTouchListener true
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { done = false; view.alpha = 0.6f; buzz(view); main.postDelayed(fire, HOLD_MS) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(fire); view.alpha = 1f
+                    if (e.actionMasked == MotionEvent.ACTION_UP && !done) toast("Hold to $what")
+                }
+            }
+            true
+        }
+        return v
+    }
+
+    /** Last power state the TV told us: null = not known. */
+    private var tvOn: Boolean? = null
+    /** Buttons that dim and stop working while the TV is off (all but Power and the top bar). */
+    private val dimmable = ArrayList<View>()
+    private fun tvOff() = tvOn == false
+
+    private fun powerPressed() {
+        if (tvOn == false) { send(KeyEvent.KEYCODE_POWER); toast("Turning the TV on", SWITCH_MS); return }   // no need to ask
+        AlertDialog.Builder(this).setTitle("Turn the TV off?")
+            .setPositiveButton("Turn off") { _, _ -> send(KeyEvent.KEYCODE_POWER); toast("Turning the TV off", SWITCH_MS) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /** The TV's inputs, read from the TV through network debugging. Hold one to name it. */
+    private fun chooseInput() {
+        toast("Asking the TV for its inputs…")
+        ctl.inputs { list ->
+            if (list.isNullOrEmpty()) { toast("Couldn't read the TV's inputs: is network debugging on?"); return@inputs }
+            main.removeCallbacks(hideBubble); hideBubble.run()
+            showInputs(list)
+        }
+    }
+
+    private fun showInputs(list: List<Controller.TvInput>) {
+        val devId = ctl.device?.id ?: return
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = list.size
+            override fun getItem(i: Int) = list[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, convert: View?, parent: ViewGroup): View {
+                val t = (convert as? TextView) ?: TextView(this@MainActivity).apply {
+                    textSize = 18f; setPadding(24.dp(), 14.dp(), 24.dp(), 14.dp()); minHeight = 52.dp()
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val n = prefs.inputNote(devId, list[i].label)
+                t.text = list[i].label + when {
+                    n.unused -> " · not in use"
+                    n.name.isNotBlank() -> " · " + n.name
+                    else -> ""
+                }
+                t.setTextColor(cKeyText); t.alpha = if (n.unused) 0.35f else 1f
+                return t
+            }
+        }
+        lateinit var dlg: AlertDialog
+        dlg = AlertDialog.Builder(this).setTitle("Switch the TV to")
+            .setAdapter(adapter) { _, i -> ctl.switchInput(list[i]); toast("Switching to ${inputName(devId, list[i])}", SWITCH_MS) }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Hold an input to name it", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).apply { isEnabled = false; textSize = 12f }
+            dlg.listView.setOnItemLongClickListener { _, v, i, _ ->
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                editInputNote(devId, list[i]) { adapter.notifyDataSetChanged() }
+                true
+            }
+        }
+        dlg.show()
+    }
+
+    /** "HDMI 1 (DVD)" if you've named it, else "HDMI 1". */
+    private fun inputName(devId: String, i: Controller.TvInput): String {
+        val n = prefs.inputNote(devId, i.label).name
+        return if (n.isBlank()) i.label else "${i.label} ($n)"
+    }
+
+    private fun editInputNote(devId: String, input: Controller.TvInput, changed: () -> Unit) {
+        val note = prefs.inputNote(devId, input.label)
+        val name = EditText(this).apply {
+            setText(note.name); hint = "Name, e.g. DVD"; setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        val unused = android.widget.CheckBox(this).apply { text = "Not in use (shown dimmed)"; isChecked = note.unused }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(24.dp(), 8.dp(), 24.dp(), 0)
+            addView(name); addView(unused)
+        }
+        AlertDialog.Builder(this).setTitle(input.label).setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                prefs.setInputNote(devId, input.label, Prefs.InputNote(name.text.toString(), unused.isChecked)); changed()
+            }
+            .setNeutralButton("Clear") { _, _ -> prefs.setInputNote(devId, input.label, Prefs.InputNote()); changed() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /**
+     * A key. [repeat]: held down, it repeats (arrows, volume). [long]: held down, the TV gets
+     * a long press (e.g. OK opens a menu); otherwise a hold is just a press.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun key(label: String, code: Int, repeat: Boolean = false, long: Boolean = false,
+                    bg: Int = cKey, size: Float = 18f): TextView {
+        val v = styled(label, size, bg)
+        dimmable.add(v)
+        var repeater: Runnable? = null
+        var longSent = false
+        val longStart = Runnable { longSent = true; buzz(v); ctl.key(code, AtvRemote.START_LONG) }
+        v.setOnTouchListener { view, e ->
+            if (tvOff()) return@setOnTouchListener true
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.alpha = 0.6f; buzz(view)
+                    when {
+                        repeat -> {
+                            send(code)
+                            repeater = object : Runnable {
+                                override fun run() { send(code); main.postDelayed(this, 120) }
+                            }.also { main.postDelayed(it, 450) }
+                        }
+                        long -> { longSent = false; main.postDelayed(longStart, 500) }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.alpha = if (tvOff()) DIM else 1f
+                    repeater?.let { main.removeCallbacks(it) }; repeater = null
+                    main.removeCallbacks(longStart)
+                    if (e.actionMasked == MotionEvent.ACTION_UP) when {
+                        repeat -> {}
+                        long && longSent -> ctl.key(code, AtvRemote.END_LONG)
+                        else -> send(code)
+                    }
+                }
+            }
+            true
+        }
+        return v
+    }
+
+    private var lastWarn = 0L
+    private fun send(code0: Int) {
+        // In streaming apps the channel keys do nothing: there they move up / down instead.
+        val code = when {
+            ctl.onLiveTv -> code0
+            code0 == KeyEvent.KEYCODE_CHANNEL_UP -> KeyEvent.KEYCODE_DPAD_UP
+            code0 == KeyEvent.KEYCODE_CHANNEL_DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+            else -> code0
+        }
+        if (!ctl.key(code)) {
+            val now = System.currentTimeMillis()
+            if (now - lastWarn > 3000) { lastWarn = now; toast(statusText.text.toString().ifBlank { "Not connected" }) }
+        }
+    }
+
+    /** The phone's volume buttons work the TV while the remote is open. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (prefs.volumeKeys && ctl.route != Route.NONE &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            ctl.key(keyCode); return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (prefs.volumeKeys && ctl.route != Route.NONE &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    // ---------------------------------------------------------------- keyboard, number pad, devices
+
+    private fun toggleKeyboard() = if (kbPanel.visibility == View.VISIBLE) hideKeyboard() else showKeyboard(null, "")
+
+    private fun showKeyboard(text: String?, label: String) {
+        if (text != null) { settingText = true; kbEdit.setText(text); kbEdit.setSelection(text.length); settingText = false }
+        kbLabel.text = if (label.isNotBlank()) "TV asks: $label" else if (ctl.canType) "Typing on the TV" else "Typing needs the Wi-Fi link to the TV"
+        kbPanel.visibility = View.VISIBLE
+        kbEdit.requestFocus()
+        getSystemService(InputMethodManager::class.java).showSoftInput(kbEdit, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideKeyboard() {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(kbEdit.windowToken, 0)
+        kbPanel.visibility = View.GONE
+    }
+
+    /** Numbers, colour keys and the other keys a TV remote has. Stays open while used. */
+    private fun numberPad() {
+        val g = GridLayout(this).apply { columnCount = 4; setPadding(8.dp(), 8.dp(), 8.dp(), 8.dp()) }
+        fun add(v: View) = g.addView(v, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+            width = 0; height = 52.dp(); setMargins(3.dp(), 3.dp(), 3.dp(), 3.dp())
+        })
+        val keys = listOf(
+            "1" to KeyEvent.KEYCODE_1, "2" to KeyEvent.KEYCODE_2, "3" to KeyEvent.KEYCODE_3, "Info" to KeyEvent.KEYCODE_INFO,
+            "4" to KeyEvent.KEYCODE_4, "5" to KeyEvent.KEYCODE_5, "6" to KeyEvent.KEYCODE_6, "Guide" to KeyEvent.KEYCODE_GUIDE,
+            "7" to KeyEvent.KEYCODE_7, "8" to KeyEvent.KEYCODE_8, "9" to KeyEvent.KEYCODE_9, "Subs" to KeyEvent.KEYCODE_CAPTIONS,
+            "⌫" to KeyEvent.KEYCODE_DEL, "0" to KeyEvent.KEYCODE_0, "⏎" to KeyEvent.KEYCODE_ENTER, "Audio" to KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK,
+        )
+        for ((l, c) in keys) add(key(l, c, size = 20f))
+        val colours = listOf(
+            "#C62828" to KeyEvent.KEYCODE_PROG_RED, "#2E7D32" to KeyEvent.KEYCODE_PROG_GREEN,
+            "#F9A825" to KeyEvent.KEYCODE_PROG_YELLOW, "#1565C0" to KeyEvent.KEYCODE_PROG_BLUE,
+        )
+        for ((col, c) in colours) add(key("", c, bg = Color.parseColor(col)))
+        for ((l, c) in listOf("TV" to KeyEvent.KEYCODE_TV, "Search" to KeyEvent.KEYCODE_SEARCH,
+            "Assistant" to KeyEvent.KEYCODE_ASSIST, "⏹" to KeyEvent.KEYCODE_MEDIA_STOP)) add(key(l, c, size = 14f))
+        g.setBackgroundColor(cBg)
+        AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(g) }).setPositiveButton("Close", null).show()
+    }
+
+    private fun chooseDevice() {
+        val list = prefs.devices
+        if (list.isEmpty()) { openSettings(); return }
+        val names = list.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Control")
+            .setItems(names) { _, i ->
+                prefs.currentDevice = list[i].id
+                deviceName.text = list[i].name
+                ctl.start(list[i])
+            }
+            .setNeutralButton("Devices…") { _, _ -> openSettings() }
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openSettings() = startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+
+    /** Settings can ask for a key to be sent to the TV on the way back (e.g. "TV settings"). */
+    @Deprecated("Activity result API not needed for one simple result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        val k = data?.getIntExtra(SettingsActivity.EXTRA_SEND_KEY, 0) ?: 0
+        if (requestCode == REQ_SETTINGS && k != 0) main.postDelayed({ send(k) }, 400)
+    }
+
+    /** What "hold OK" does on the TV: opens the options for the item in focus. */
+    private fun holdOk() {
+        ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.START_LONG)
+        main.postDelayed({ ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.END_LONG) }, 1000)
+    }
+
+    /** The screen, plus a message bubble that floats over the arrows. */
+    private fun withBubble(content: View): View {
+        screen = FrameLayout(this)
+        screen.addView(content)
+        bubble = TextView(this).apply {
+            textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(22.dp(), 14.dp(), 22.dp(), 14.dp())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2384656")); cornerRadius = 22.dp().toFloat()
+                setStroke(2.dp(), Color.parseColor("#8FA3B8"))
+            }
+            elevation = 12.dp().toFloat(); visibility = View.GONE
+        }
+        screen.addView(bubble, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { marginStart = 24.dp(); marginEnd = 24.dp() })
+        return screen
+    }
+
+    /** Show [s] in the bubble over the arrows for a moment. */
+    private fun toast(s: String, ms: Long = 1800) {
+        bubble.text = s
+        val a = IntArray(2); val b = IntArray(2)
+        padHolder.getLocationInWindow(a); screen.getLocationInWindow(b)
+        bubble.translationY = (a[1] - b[1] + 24.dp()).toFloat()
+        main.removeCallbacks(hideBubble)
+        bubble.animate().cancel(); bubble.alpha = 1f; bubble.visibility = View.VISIBLE
+        main.postDelayed(hideBubble, ms)
+    }
+
+    // ---------------------------------------------------------------- Controller.Ui
+
+    override fun onRoute(route: Route, detail: String) {
+        statusText.text = detail
+        statusDot.background = round(when (route) {
+            Route.DIRECT -> Color.parseColor("#4CAF50")
+            Route.HA -> cAccent
+            Route.NONE -> Color.parseColor("#E53935")
+        }, 6.dp().toFloat())
+    }
+
+    override fun onNowPlaying(text: String) {
+        nowPlaying.text = text
+        chText.text = if (ctl.onLiveTv) "CH" else "▲ ▼"
+    }
+
+    override fun onMessage(text: String) = toast(text)
+
+    override fun onPower(on: Boolean?) {
+        if (on != tvOn) DebugLog.add("ATV", "TV is " + when (on) { true -> "on"; false -> "off"; null -> "?" })
+        tvOn = on
+        powerBtn.background = round(if (on == false) Color.parseColor("#5A2424") else cPower, 14.dp().toFloat())
+        dimmable.removeAll { !it.isAttachedToWindow }   // e.g. keys of a closed 123 panel
+        for (v in dimmable) v.alpha = if (on == false) DIM else 1f
+    }
+
+    override fun onVolume(level: Int, max: Int, muted: Boolean) {
+        volText.text = if (muted) "MUTED" else if (max > 0) "VOL $level" else "VOL"
+    }
+
+    override fun onTextField(text: String, label: String, wantsTyping: Boolean) {
+        if (wantsTyping) showKeyboard(text, label)
+        else if (kbPanel.visibility == View.VISIBLE && !kbEdit.hasFocus()) showKeyboard(text, label)
+    }
+
+    // ---------------------------------------------------------------- swipe pad
+
+    /** Swipe to move (one step per finger-width), tap = OK, hold = long OK. */
+    @SuppressLint("ViewConstructor")
+    private inner class SwipePad(ctx: Context) : View(ctx) {
+        private val step = 48.dp()
+        private var x0 = 0f; private var y0 = 0f
+        private var moved = false
+        private var longSent = false
+        private val longStart = Runnable { if (!moved) { longSent = true; buzz(this); ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.START_LONG) } }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cDim; textAlign = Paint.Align.CENTER; textSize = 15 * dp }
+
+        init { background = round(Color.parseColor("#1B1F23"), 18.dp().toFloat()) }
+
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            c.drawText("Swipe to move · tap = OK · hold = long OK", width / 2f, height / 2f, paint)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; moved = false; longSent = false; main.postDelayed(longStart, 500) }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - x0; val dy = e.y - y0
+                    if (abs(dx) >= step || abs(dy) >= step) {
+                        moved = true; main.removeCallbacks(longStart)
+                        val code = if (abs(dx) > abs(dy)) (if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+                                   else (if (dy > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
+                        buzz(this); send(code)
+                        x0 = e.x; y0 = e.y
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(longStart)
+                    if (longSent) ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.END_LONG)
+                    else if (!moved) { buzz(this); send(KeyEvent.KEYCODE_DPAD_CENTER) }
+                }
+                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longStart)
+            }
+            return true
+        }
+    }
+}

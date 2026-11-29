@@ -1,4 +1,4 @@
-package com.manytwo.hakeypad
+package com.manytwo.haremote
 
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** One Home Assistant entity as the keypad needs it. */
+/** One Home Assistant entity as the remote needs it. */
 data class EntityState(
     val entityId: String,
     val state: String,
@@ -48,7 +48,7 @@ data class EntityState(
 /**
  * Talks to Home Assistant over its WebSocket API (/api/websocket):
  * logs in with a long-lived token, loads all states, then follows state_changed events,
- * so the buttons always show the real state even when a device is switched elsewhere.
+ * so the remote always shows the real state even when a device is switched elsewhere.
  * Reconnects on its own. All callbacks run on the main thread.
  */
 class HaClient(

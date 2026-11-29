@@ -1,0 +1,128 @@
+package com.manytwo.haremote
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * One thing this remote controls. Each device can be reached in several ways; the remote uses
+ * the best one that works at the moment (see [Route]).
+ *  - [host]: Wi-Fi address for direct control (Android TV / Google TV, paired once).
+ *  - [haRemote]: Home Assistant remote.* entity (e.g. from the Android TV Remote integration).
+ *  - [haMedia]: Home Assistant media_player.* entity, for "now playing" and power state.
+ * Later: IR code set (phone IR blaster) and Bluetooth keyboard/mouse.
+ */
+data class Device(
+    val id: String,
+    var name: String,
+    var kind: String = KIND_ANDROID_TV,
+    var host: String = "",
+    var fingerprint: String = "",       // TV certificate seen when paired; empty = not paired
+    var haRemote: String = "",
+    var haMedia: String = "",
+) {
+    val paired get() = host.isNotBlank() && fingerprint.isNotBlank()
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("kind", kind)
+        .put("host", host).put("fp", fingerprint).put("ha_remote", haRemote).put("ha_media", haMedia)
+
+    companion object {
+        const val KIND_ANDROID_TV = "android_tv"
+        fun from(o: JSONObject) = Device(o.getString("id"), o.optString("name", "TV"), o.optString("kind", KIND_ANDROID_TV),
+            o.optString("host"), o.optString("fp"), o.optString("ha_remote"), o.optString("ha_media"))
+    }
+}
+
+/** How a key press reaches the device. */
+enum class Route(val label: String) { DIRECT("Wi-Fi direct"), HA("via Home Assistant"), NONE("not connected") }
+
+/** All settings live on the phone only. Nothing personal is built into the app. */
+class Prefs(context: Context) {
+    private val p = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+
+    /** e.g. https://home.example.com:8123 — optional: the remote works without HA too. */
+    var serverUrl: String
+        get() = p.getString("server", "") ?: ""
+        set(v) = p.edit().putString("server", v.trim().trimEnd('/')).apply()
+
+    /** Home Assistant long-lived access token (Profile → Security in HA). */
+    var token: String
+        get() = p.getString("token", "") ?: ""
+        set(v) = p.edit().putString("token", v.trim()).apply()
+
+    val haConfigured get() = serverUrl.isNotBlank() && token.isNotBlank()
+
+    var devices: List<Device>
+        get() = try {
+            val a = JSONArray(p.getString("devices", "[]"))
+            (0 until a.length()).map { Device.from(a.getJSONObject(it)) }
+        } catch (_: Exception) { emptyList() }
+        set(v) = p.edit().putString("devices", JSONArray().apply { v.forEach { put(it.toJson()) } }.toString()).apply()
+
+    fun saveDevice(d: Device) {
+        val list = devices.toMutableList()
+        val i = list.indexOfFirst { it.id == d.id }
+        if (i >= 0) list[i] = d else list.add(d)
+        devices = list
+    }
+
+    fun deleteDevice(id: String) { devices = devices.filter { it.id != id } }
+
+    /** Your own note for one of a TV's inputs: a name ("DVD") and whether it's not in use. */
+    data class InputNote(val name: String = "", val unused: Boolean = false)
+
+    fun inputNote(deviceId: String, input: String): InputNote {
+        val o = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}").optJSONObject(input) ?: return InputNote()
+        return InputNote(o.optString("name"), o.optBoolean("unused"))
+    }
+
+    fun setInputNote(deviceId: String, input: String, note: InputNote) {
+        val all = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}")
+        if (note.name.isBlank() && !note.unused) all.remove(input)
+        else all.put(input, org.json.JSONObject().put("name", note.name.trim()).put("unused", note.unused))
+        p.edit().putString("inputs:$deviceId", all.toString()).apply()
+    }
+
+    var currentDevice: String
+        get() = p.getString("current", "") ?: ""
+        set(v) = p.edit().putString("current", v).apply()
+
+    fun current(): Device? = devices.let { l -> l.firstOrNull { it.id == currentDevice } ?: l.firstOrNull() }
+
+    /** The phone's own volume buttons change the TV's volume while the remote is open. */
+    var volumeKeys: Boolean
+        get() = p.getBoolean("volume_keys", true)
+        set(v) = p.edit().putBoolean("volume_keys", v).apply()
+
+    var vibrate: Boolean
+        get() = p.getBoolean("vibrate", true)
+        set(v) = p.edit().putBoolean("vibrate", v).apply()
+
+    /** Swipe pad instead of arrow buttons. */
+    var touchpad: Boolean
+        get() = p.getBoolean("touchpad", false)
+        set(v) = p.edit().putBoolean("touchpad", v).apply()
+
+    /**
+     * App buttons, one per line: "Name = package.name" or "Name = https://link".
+     * Common TV apps to start with; change them in Settings.
+     */
+    var apps: String
+        get() = p.getString("apps", null) ?: DEFAULT_APPS
+        set(v) = p.edit().putString("apps", v.trim()).apply()
+
+    fun appList(): List<Pair<String, String>> = apps.lines().mapNotNull { l ->
+        val i = l.indexOf('=')
+        if (i <= 0) null else l.substring(0, i).trim().takeIf { it.isNotEmpty() }?.let { it to l.substring(i + 1).trim() }
+    }.filter { it.second.isNotEmpty() }
+
+    companion object {
+        const val DEFAULT_APPS = """YouTube = com.google.android.youtube.tv
+Netflix = com.netflix.ninja
+Prime Video = com.amazon.amazonvideo.livingroom
+BBC iPlayer = uk.co.bbc.iplayer
+Disney+ = com.disney.disneyplus
+Spotify = com.spotify.tv.android
+Play Store = com.android.vending"""
+    }
+}

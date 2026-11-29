@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "HAKeypad"
+rootProject.name = "HARemote"
 include(":app")

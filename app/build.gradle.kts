@@ -7,15 +7,15 @@ plugins {
 }
 
 android {
-    namespace = "com.manytwo.hakeypad"
+    namespace = "com.manytwo.haremote"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.manytwo.hakeypad"
+        applicationId = "com.manytwo.haremote"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.9"
+        versionCode = 1
+        versionName = "0.1"
         buildConfigField("String", "BUILD_TIME",
             "\"" + SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date()) + "\"")
     }
@@ -36,7 +36,7 @@ android {
     applicationVariants.all {
         outputs.all {
             (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName =
-                "m21-ha-keypad.apk"
+                "m21haremote.apk"
         }
     }
 }

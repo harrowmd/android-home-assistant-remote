@@ -1,4 +1,4 @@
-package com.manytwo.hakeypad
+package com.manytwo.haremote
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -21,14 +21,14 @@ import java.util.concurrent.TimeUnit
  * Checks GitHub for a newer release and installs it.
  *
  * The APK is streamed straight into Android's PackageInstaller (no storage permission).
- * A device-owner keypad updates without a question; on other phones Android asks the user
- * to confirm (and, the first time, to allow HA Keypad to install apps).
+ * Android asks the user
+ * to confirm (and, the first time, to allow HA Remote to install apps).
  */
 object Updater {
-    const val REPO = "harrowmd/android-home-assistant-keypad"
+    const val REPO = "harrowmd/android-home-assistant-remote"
     const val PAGE = "https://github.com/$REPO"
     private const val API = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val APK = "m21-ha-keypad.apk"
+    private const val APK = "m21haremote.apk"
 
     data class Release(val version: String, val notes: String, val apkUrl: String?, val pageUrl: String, val sizeBytes: Long)
 
@@ -41,7 +41,7 @@ object Updater {
             try {
                 val req = Request.Builder().url(API)
                     .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "HA-Keypad").build()
+                    .header("User-Agent", "HA-Remote").build()
                 http.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw IllegalStateException("GitHub answered ${r.code}")
                     val o = JSONObject(r.body!!.string())
@@ -75,10 +75,10 @@ object Updater {
         return false
     }
 
-    /** True if Android lets HA Keypad install apps; if not, opens the setting and returns false. */
+    /** True if Android lets HA Remote install apps; if not, opens the setting and returns false. */
     fun canInstall(a: Activity): Boolean {
-        if (WifiGuard.isDeviceOwner(a) || a.packageManager.canRequestPackageInstalls()) return true
-        Toast.makeText(a, "Allow HA Keypad to install updates, then tap the button again", Toast.LENGTH_LONG).show()
+        if (a.packageManager.canRequestPackageInstalls()) return true
+        Toast.makeText(a, "Allow HA Remote to install updates, then tap the button again", Toast.LENGTH_LONG).show()
         a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
         return false
     }
@@ -96,7 +96,7 @@ object Updater {
                 if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 val id = installer.createSession(params)
                 installer.openSession(id).use { session ->
-                    http.newCall(Request.Builder().url(url).header("User-Agent", "HA-Keypad").build()).execute().use { r ->
+                    http.newCall(Request.Builder().url(url).header("User-Agent", "HA-Remote").build()).execute().use { r ->
                         if (!r.isSuccessful) throw IllegalStateException("download failed: HTTP ${r.code}")
                         val body = r.body!!
                         val total = body.contentLength().takeIf { it > 0 } ?: rel.sizeBytes
