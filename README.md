@@ -15,6 +15,8 @@ connection, debug log, self-update), with a new screen made for remote control.
   list of inputs and apps is read from the TV. On the TV: Settings → System → About → press OK on
   the build number 7 times; then Developer options → USB debugging (on TCL this also opens network
   debugging, port 5555). The first time, the TV asks to allow the phone: tick "Always allow".
+  If no box appears, go to the TV's home screen and try again: some TVs don't show it while an app
+  is playing, and then ignore new requests until they are restarted (from the TV's own Settings).
 - **Through Home Assistant** when the Wi-Fi link is down: set the device's `remote.*` entity
   (from HA's *Android TV Remote* integration). Keys go out as `remote.send_command`, and apps as
   `remote.turn_on` with an `activity`.

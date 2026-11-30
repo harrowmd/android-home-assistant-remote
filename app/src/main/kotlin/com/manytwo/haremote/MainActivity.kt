@@ -805,7 +805,7 @@ class MainActivity : Activity(), Controller.Ui {
 
     override fun onUsers(users: List<TvUser>) = renderUsers()
 
-    override fun onMessage(text: String) = toast(text)
+    override fun onMessage(text: String) = if (text.length > 60) toast(text, 12_000, small = true) else toast(text, if ('\n' in text) 6000 else 1800)
 
     override fun onPower(on: Boolean?) {
         if (on != tvOn) DebugLog.add("ATV", "TV is " + when (on) { true -> "on"; false -> "off"; null -> "?" })

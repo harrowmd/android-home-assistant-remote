@@ -37,6 +37,11 @@ class AtvRemote(
     @Volatile var connected = false
         private set
     private var retryMs = 1000L
+    /** This session's link opened / the TV said something on it. */
+    @Volatile private var opened = false
+    @Volatile private var heard = false
+    /** Links in a row the TV opened, then closed without a word: it has forgotten this phone. */
+    private var droppedSilently = 0
     private var thread: Thread? = null
 
     // From the TV's last text-box message; needed to type into that box.
@@ -62,10 +67,15 @@ class AtvRemote(
     private fun loop() {
         while (running) {
             try {
+                opened = false; heard = false
                 session()
             } catch (e: Exception) {
                 if (!running) break
-                val msg = e.message ?: e.javaClass.simpleName
+                // Some TVs (TCL) take the link, then close it at once for a phone they don't know
+                // (e.g. after a restart they lost its pairing): no handshake error to go on.
+                droppedSilently = if (opened && !heard) droppedSilently + 1 else 0
+                val msg = if (droppedSilently >= 2) "The TV doesn't know this phone: pair again (Settings)"
+                          else e.message ?: e.javaClass.simpleName
                 DebugLog.add("ATV", "link to $host lost: ${e.javaClass.simpleName}: $msg; again in ${retryMs / 1000.0} s")
                 setState(false, if (msg.contains("pair", true)) msg else "No Wi-Fi link to the TV")
             } finally {
@@ -85,7 +95,7 @@ class AtvRemote(
             // The TV drops the handshake of a phone it doesn't know.
             throw IllegalStateException("The TV doesn't know this phone: pair again (Settings)")
         }
-        socket = s
+        socket = s; opened = true
         val fp = trust.serverCert?.let { AtvTls.fingerprint(it) }
         if (pinnedFingerprint != null && fp != pinnedFingerprint)
             throw IllegalStateException("The TV's certificate has changed: pair again (Settings)")
@@ -94,6 +104,7 @@ class AtvRemote(
         DebugLog.add("ATV", "connected to $host")
         while (running) {
             val m = PbMsg.readFrame(inp)
+            heard = true; droppedSilently = 0
             handle(m)
         }
     }

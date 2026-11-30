@@ -67,11 +67,11 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         stop()
         device = d
         atvApp = ""; power = null; volLevel = -1; status = TvStatus(); inputsCache = null
-        lastMerge = 0L; inputLogged = ""; inputToLog = ""
+        lastMerge = 0L; inputLogged = ""; inputToLog = ""; notAllowedShown = false
         startedAt = System.currentTimeMillis()
         users = emptyList()
         adb = if (d != null && d.host.isNotBlank()) AdbShell(d.host).also {
-            it.onAllowNeeded = { main.post { ui.onMessage("On the TV: tick \"Always allow\", then Allow") } }
+            it.onAllowNeeded = { main.post { ui.onMessage("On the TV: tick \"Always allow\", then Allow.\nNo box? Go to the TV's home screen.") } }
         } else null
         if (d != null && d.paired) atv = AtvRemote(d.host, d.fingerprint, this).also { it.start() }
         else atvDetail = if (d == null) "No device: add one in Settings" else "Not paired: pair it in Settings"
@@ -134,6 +134,7 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         adbWork.execute {
             val r = try { a.run(cmd) } catch (e: Exception) {
                 DebugLog.add("ADB", "$what FAILED: ${e.javaClass.simpleName}: ${e.message}")
+                if (e is AdbShell.NotAllowed) notAllowed()
                 null
             }
             main.post { done(r) }
@@ -151,7 +152,7 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
             DebugLog.add("APP", "open $app via network debugging")
             adbRun("monkey -p '$app' -c android.intent.category.LEANBACK_LAUNCHER 1", "open $app") { out ->
                 when {
-                    out == null -> ui.onMessage("Couldn't reach the TV: is its network debugging on?")
+                    out == null -> if (!notAllowedShown) ui.onMessage("Couldn't reach the TV: is its network debugging on?")
                     out.contains("No activities found") -> ui.onMessage("That app isn't on the TV")
                 }
             }
@@ -343,6 +344,14 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
             (now - startedAt) / 1000, lastAction, if (lastActionAt == 0L) -1 else (now - lastActionAt) / 1000)
     }
 
+    /** Said once per start, not on every poll. */
+    @Volatile private var notAllowedShown = false
+    private fun notAllowed() {
+        if (notAllowedShown) return
+        notAllowedShown = true
+        main.post { ui.onMessage(AdbShell.NOT_ALLOWED_HELP) }
+    }
+
     private fun poll(g: Int) {
         if (g != gen) return
         val a = adb ?: return
@@ -356,7 +365,9 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         val script = TvWatch.script(card, merge, extra.toString())
         adbWork.execute {
             val r = try { TvWatch.parse(a.run(script)) } catch (e: Exception) {
-                DebugLog.add("ADB", "status poll failed: ${e.javaClass.simpleName}: ${e.message}"); null
+                DebugLog.add("ADB", "status poll failed: ${e.javaClass.simpleName}: ${e.message}")
+                if (e is AdbShell.NotAllowed) notAllowed()
+                null
             }
             // Names for connected devices that don't run HA Remote (looked up once, off the main thread).
             r?.conns?.keys?.forEach { ip ->

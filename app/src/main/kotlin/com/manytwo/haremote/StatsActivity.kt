@@ -72,14 +72,15 @@ class StatsActivity : Activity() {
         if (host.isNullOrBlank()) { text("No TV set up yet: add one in Settings."); return }
         text("Reading the TV's history…")
         work.execute {
+            var err: Exception? = null
             val out = try {
                 AdbShell(host).run(TvWatch.mergeScript() +
                     "echo @@hist; cat \$D/hist 2>/dev/null; echo @@act; cat \$D/actions 2>/dev/null; echo @@tvin; dumpsys tv_input 2>/dev/null")
-            } catch (e: Exception) { DebugLog.add("STATS", "read failed: $e"); null }
+            } catch (e: Exception) { DebugLog.add("STATS", "read failed: $e"); err = e; null }
             main.post {
                 if (isFinishing) return@post
                 val out = out?.replace("\r\n", "\n")
-                if (out == null) { body.removeAllViews(); text("Couldn't reach the TV. Statistics need the TV's network debugging (see Settings)."); return@post }
+                if (out == null) { body.removeAllViews(); text(AdbShell.explain(err, "Couldn't reach the TV. Statistics need the TV's network debugging (see Settings).")); return@post }
                 val h = out.substringAfter("@@hist\n").substringBefore("@@act\n")
                 val a = out.substringAfter("@@act\n").substringBefore("@@tvin\n")
                 hist = Stats.parseHistory(h.lines())

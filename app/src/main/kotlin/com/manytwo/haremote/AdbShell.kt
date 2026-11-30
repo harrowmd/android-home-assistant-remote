@@ -32,6 +32,13 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
 
     var onAllowNeeded: (() -> Unit)? = null
 
+    /**
+     * This phone offered its key but the TV didn't allow it in time. Often no box appeared at all:
+     * some TVs (TCL) don't show it while an app is playing, then ignore every new request until
+     * they are restarted.
+     */
+    class NotAllowed : java.io.IOException("the TV didn't allow this phone")
+
     companion object {
         private const val CNXN = 0x4e584e43; private const val AUTH = 0x48545541
         private const val OPEN = 0x4e45504f; private const val OKAY = 0x59414b4f
@@ -41,6 +48,14 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
         private const val KEY_FILE = "adb_client.key"
         /** SHA-1 DigestInfo prefix: ADB signs the TV's 20-byte token as if it were a SHA-1 hash. */
         private val SHA1_PREFIX = byteArrayOf(0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14)
+
+        /** What to tell the user after [NotAllowed]. */
+        const val NOT_ALLOWED_HELP = "The TV didn't allow this phone.\n" +
+            "No \"Allow debugging?\" box on the TV? Go to the TV's home screen (nothing playing) and try again.\n" +
+            "Still no box? Restart the TV from its own Settings, or unplug it for 10 seconds, then try again from the home screen."
+
+        /** A message for the user about a failed run: [NOT_ALLOWED_HELP], or [otherwise]. */
+        fun explain(e: Throwable?, otherwise: String) = if (e is NotAllowed) NOT_ALLOWED_HELP else otherwise
 
         private var dir: File? = null
         private var priv: PrivateKey? = null
@@ -107,7 +122,7 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
         private set
 
     /** Run [command] in the TV's shell and return what it printed. Throws on failure. */
-    fun run(command: String, allowWaitMs: Int = 60_000): String = String(open("shell:$command", allowWaitMs))
+    fun run(command: String, allowWaitMs: Int = 30_000): String = String(open("shell:$command", allowWaitMs))
 
     /** Open one of adbd's own services (e.g. "reboot:"). */
     fun service(name: String): ByteArray = open(name, 60_000)
@@ -125,8 +140,12 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
             val inp = DataInputStream(s.getInputStream().buffered()); val out = s.getOutputStream()
             write(out, CNXN, VERSION, MAXDATA, "host::\u0000".toByteArray())
             var sentSig = false
+            var offered = false
             while (true) {
-                val m = read(inp)
+                val m = try { read(inp) } catch (e: java.io.IOException) {
+                    if (offered) { DebugLog.add("ADB", "TV $host didn't allow this phone (${e.javaClass.simpleName})"); throw NotAllowed() }
+                    throw e
+                }
                 when (m.cmd) {
                     CNXN -> break
                     AUTH -> if (m.a0 == AUTH_TOKEN) {
@@ -138,7 +157,7 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
                             DebugLog.add("ADB", "TV $host asks to allow this phone")
                             onAllowNeeded?.invoke()
                             write(out, AUTH, AUTH_RSAPUBLICKEY, 0, adbPublicKey(pubKey))
-                            s.soTimeout = allowWaitMs
+                            s.soTimeout = allowWaitMs; offered = true
                         }
                     }
                     else -> throw IllegalStateException("unexpected ADB reply ${Integer.toHexString(m.cmd)}")

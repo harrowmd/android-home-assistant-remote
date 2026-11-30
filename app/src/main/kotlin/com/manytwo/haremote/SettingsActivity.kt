@@ -109,12 +109,18 @@ class SettingsActivity : Activity(), HaClient.Listener {
         toast("Asking the TV for its apps… (allow on the TV if it asks)")
         val main = android.os.Handler(mainLooper)
         Thread {
+            var err: Exception? = null
             val out = try {
                 AdbShell(d.host).run("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")
-            } catch (e: Exception) { DebugLog.add("ADB", "read TV apps FAILED: ${e.message}"); null }
+            } catch (e: Exception) { DebugLog.add("ADB", "read TV apps FAILED: ${e.message}"); err = e; null }
             main.post {
                 if (isFinishing) return@post
-                if (out == null) { toast("Couldn't reach the TV: is its network debugging on?"); return@post }
+                if (out == null) {
+                    if (err is AdbShell.NotAllowed) AlertDialog.Builder(this).setTitle("Not allowed yet")
+                        .setMessage(AdbShell.NOT_ALLOWED_HELP).setPositiveButton("OK", null).show()
+                    else toast("Couldn't reach the TV: is its network debugging on?")
+                    return@post
+                }
                 val pkgs = Regex("""^\s+([A-Za-z0-9_.]+)/""", RegexOption.MULTILINE).findAll(out).map { it.groupValues[1] }.toSortedSet()
                 val have = prefs.appList().map { it.second }.toSet()
                 val items = pkgs.map { it to AppNames.guess(it) }.sortedBy { it.second.lowercase() }
