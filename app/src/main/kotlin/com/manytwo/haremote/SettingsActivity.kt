@@ -320,6 +320,9 @@ class SettingsActivity : Activity(), HaClient.Listener {
     /** Ask the TV for a code, let the user type it, remember the TV. */
     private fun pair(d: Device) {
         pairing?.cancel()
+        // Give this phone a certificate of its own (see AtvTls.makeUnique), unless that would
+        // break another TV it is paired with.
+        if (prefs.devices.none { it.paired && it.id != d.id }) AtvTls.makeUnique(prefs.installId)
         val wait = AlertDialog.Builder(this).setTitle("Pairing with ${d.name}")
             .setMessage("Asking the TV… (it must be switched on)")
             .setNegativeButton("Cancel") { _, _ -> pairing?.cancel() }.show()

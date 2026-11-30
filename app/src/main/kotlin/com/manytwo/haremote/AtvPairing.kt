@@ -62,7 +62,7 @@ class AtvPairing(
                 return r
             }
             DebugLog.add("PAIR", "asking $host to pair")
-            exchange(outer().msg(10, PbOut().str(1, "atvremote").str(2, "HA Remote")), 11)
+            exchange(outer().msg(10, PbOut().str(1, "atvremote").str(2, AtvTls.clientName())), 11)
             exchange(outer().msg(20, PbOut().msg(1, encoding()).int(3, ROLE_INPUT)), 20)
             exchange(outer().msg(30, PbOut().msg(1, encoding()).int(2, ROLE_INPUT)), 31)
             DebugLog.add("PAIR", "TV is showing the code")

@@ -49,6 +49,8 @@ private const val HOLD_MS = 650L
 private const val DIM = 0.22f
 /** How long "Switching to …" stays up: the TV is slow to switch. */
 private const val SWITCH_MS = 10_000L
+/** How long the link may be down before the "No connection" bubble shows by itself. */
+private const val NO_LINK_MS = 8_000L
 private const val REQ_SETTINGS = 1
 
 class MainActivity : Activity(), Controller.Ui {
@@ -108,8 +110,11 @@ class MainActivity : Activity(), Controller.Ui {
         setContentView(withBubble(build()).also { keepClearOfBars(it) })
     }
 
+    private var shown = false
+
     override fun onResume() {
         super.onResume()
+        shown = true; noLinkWarned = false
         val d = prefs.current()
         deviceName.text = d?.name ?: "No device"
         buildApps()
@@ -124,6 +129,7 @@ class MainActivity : Activity(), Controller.Ui {
 
     override fun onPause() {
         super.onPause()
+        shown = false; main.removeCallbacks(noLinkCheck)
         ctl.stop()
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         netCallback = null
@@ -281,7 +287,7 @@ class MainActivity : Activity(), Controller.Ui {
         appsRow.removeAllViews()
         for ((name, app) in prefs.appList()) {
             val b = held(name, 14f, cKey, "open $name") {
-                if (ctl.launch(app)) toast("Switching to $name", SWITCH_MS) else toast("Not connected")
+                if (ctl.launch(app)) toast("Switching to $name", SWITCH_MS) else noConnection()
             }
             b.setPadding(14.dp(), 0, 14.dp(), 0)
             appsRow.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginEnd = 6.dp() })
@@ -522,8 +528,32 @@ class MainActivity : Activity(), Controller.Ui {
         }
         if (!ctl.key(code)) {
             val now = System.currentTimeMillis()
-            if (now - lastWarn > 3000) { lastWarn = now; toast(routeDetail.ifBlank { "Not connected" }) }
+            if (now - lastWarn > 3000) { lastWarn = now; noConnection() }
         }
+    }
+
+    /** True if the phone is on Wi-Fi (or Ethernet) right now. */
+    private fun onWifi(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    /** Why nothing works, in the bubble: Wi-Fi off, the TV needs pairing again, or the TV can't be reached. */
+    private fun noConnection() {
+        val msg = when {
+            !onWifi() -> "No connection: is your Wi-Fi turned on?"
+            routeDetail.contains("pair", true) -> routeDetail
+            else -> "No connection to the TV: is it switched on?\n$routeDetail"
+        }
+        toast(msg, 6000)
+    }
+
+    /** Said by itself when the link stays down for a few seconds; again only after it came back. */
+    private var noLinkWarned = false
+    private val noLinkCheck = Runnable {
+        if (shown && routeNow == Route.NONE && ctl.device != null && !noLinkWarned && !isFinishing) { noLinkWarned = true; noConnection() }
     }
 
     /** The phone's volume buttons work the TV while the remote is open. */
@@ -792,6 +822,8 @@ class MainActivity : Activity(), Controller.Ui {
 
     override fun onRoute(route: Route, detail: String) {
         routeNow = route; routeDetail = detail
+        main.removeCallbacks(noLinkCheck)
+        if (route == Route.NONE) { if (shown) main.postDelayed(noLinkCheck, NO_LINK_MS) } else noLinkWarned = false
         renderUsers()
     }
 

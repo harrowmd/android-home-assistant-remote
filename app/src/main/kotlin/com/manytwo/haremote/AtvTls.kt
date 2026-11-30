@@ -55,7 +55,7 @@ object AtvTls {
             return cert!!
         } catch (e: Exception) { DebugLog.add("ATV", "stored certificate unreadable, making a new one: $e") }
         val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-        val der = SelfSigned.make(kp, "HA Remote")
+        val der = SelfSigned.make(kp, pendingName)
         kf.writeBytes(kp.private.encoded); cf.writeBytes(der)
         key = kp.private
         cert = CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
@@ -64,6 +64,31 @@ object AtvTls {
     }
 
     private fun privateKey(): PrivateKey { clientCert(); return key!! }
+
+    /** Name for the next certificate made. */
+    private var pendingName = "HA Remote"
+    private const val OLD_NAME = "CN=HA Remote"
+
+    /** The name in this phone's certificate ("HA Remote 1a2b3c4d"); the TV lists the remote by it. */
+    fun clientName(): String = clientCert().subjectX500Principal.name.removePrefix("CN=")
+
+    /**
+     * Before pairing: a TV keeps one pairing per certificate name, so phones must not share one.
+     * Up to 0.2.1 every phone's was "HA Remote", and pairing a second phone made the TV forget the
+     * first. If this phone still has that name, make a new certificate with a name of its own.
+     * Any TV paired with the old certificate must then be paired again: call only when no other
+     * TV is paired.
+     */
+    @Synchronized
+    fun makeUnique(id: String) {
+        if (clientCert().subjectX500Principal.name != OLD_NAME) return
+        val d = dir ?: return
+        File(d, KEY_FILE).delete(); File(d, CERT_FILE).delete()
+        cert = null; key = null
+        pendingName = "HA Remote " + id.filter { it.isLetterOrDigit() }.take(8)
+        clientCert()
+        DebugLog.add("ATV", "new certificate named ${clientName()} (the old shared name made TVs forget other phones)")
+    }
 
     /** Remembers the certificate the TV showed, for pairing and pinning. */
     class TvTrust : X509TrustManager {
