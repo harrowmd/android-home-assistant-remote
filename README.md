@@ -4,11 +4,15 @@ A phone remote for TVs and other media devices, for Android 10 and newer. Starte
 [HA Keypad](https://github.com/harrowmd/android-home-assistant-keypad) (shared: Home Assistant
 connection, debug log, self-update), with a new screen made for remote control.
 
-## What it does (v0.2)
+## What it does (v0.2.2)
 
 - **Android TV / Google TV** (TCL, Sony, Philips, Hisense…), **straight over Wi-Fi**, using the
   Android TV Remote protocol (v2). The same protocol is used by the Google TV app's remote.
   Pair once by typing the code the TV shows. Home Assistant is not needed for this.
+- **Several phones on one TV** (0.2.2): each phone pairs under a name of its own
+  ("HA Remote 1a2b3c4d"), so pairing one phone doesn't unpair another. Up to 0.2.1 every phone used
+  the same name and the TV kept only the last one paired: if a phone says "The TV doesn't know this
+  phone: pair again", pair it once more (Settings → the TV → Pair again) and it gets its own name.
 - **Network debugging (optional, recommended):** some TVs (TCL among them) refuse "open this app"
   and input-switching requests over the remote protocol. With the TV's network debugging on, HA Remote
   opens **any app** by package name and switches **inputs directly** (HDMI 1–4, AV, aerial). The
@@ -51,6 +55,9 @@ connection, debug log, self-update), with a new screen made for remote control.
   and who used the remote. The TV keeps only 24 hours of history, so each phone copies it into a
   shared history file on the TV when the remote opens (and every 15 minutes while open); days nobody
   opened the remote show as "no history". Needs network debugging.
+- **"No connection" bubble** (0.2.2): if the remote can't reach the TV for a few seconds, or a
+  button does nothing, a bubble says why: "No connection: is your Wi-Fi turned on?" when the phone
+  is off Wi-Fi, "pair again" when the TV has forgotten the phone, or "is the TV switched on?".
 - **Several devices:** tap the name at the top to switch.
 
 ## Planned
