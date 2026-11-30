@@ -58,9 +58,17 @@ class MainActivity : Activity(), Controller.Ui {
     private val main = Handler(Looper.getMainLooper())
 
     private lateinit var deviceName: TextView
-    private lateinit var statusDot: View
-    private lateinit var statusText: TextView
-    private lateinit var nowPlaying: TextView
+    private lateinit var usersRow: LinearLayout
+    private lateinit var sumMain: TextView
+    private lateinit var sumDetail: TextView
+    private var routeNow = Route.NONE
+    private var routeDetail = ""
+    private lateinit var infoLayer: FrameLayout
+    private lateinit var infoShot: android.widget.ImageView
+    private lateinit var infoShotNote: TextView
+    private lateinit var infoText: TextView
+    private var infoExtra: List<Pair<String, String>> = emptyList()
+    private var shot: android.graphics.Bitmap? = null
     private lateinit var powerBtn: TextView
     private lateinit var appsRow: LinearLayout
     private lateinit var padHolder: FrameLayout
@@ -137,11 +145,13 @@ class MainActivity : Activity(), Controller.Ui {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             setOnClickListener { chooseDevice() }
         }
-        top.addView(deviceName, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        statusDot = View(this).apply { background = round(cDim, 6.dp().toFloat()) }
-        top.addView(statusDot, LinearLayout.LayoutParams(12.dp(), 12.dp()).apply { marginEnd = 6.dp() })
-        statusText = TextView(this).apply { textSize = 13f; setTextColor(cDim); maxLines = 1 }
-        top.addView(statusText)
+        deviceName.maxWidth = (resources.displayMetrics.widthPixels * 0.38).toInt()
+        top.addView(deviceName, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Who is connected to the TV: this phone first. Tap = link, hold = details.
+        val us = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true }
+        usersRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END }
+        us.addView(usersRow, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        top.addView(us, LinearLayout.LayoutParams(0, 40.dp(), 1f).apply { marginStart = 8.dp() })
         val gear = TextView(this).apply {
             text = "⚙"; textSize = 24f; setTextColor(cKeyText); gravity = Gravity.CENTER
             setOnClickListener { openSettings() }
@@ -149,10 +159,25 @@ class MainActivity : Activity(), Controller.Ui {
         top.addView(gear, LinearLayout.LayoutParams(48.dp(), 48.dp()))
         root.addView(top)
 
-        nowPlaying = TextView(this).apply {
-            textSize = 13f; setTextColor(cDim); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        // Status strip: app or input · what's playing · volume. Tap for details and a screenshot.
+        val strip = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = round(Color.parseColor("#1B1F23"), 12.dp().toFloat())
+            setPadding(12.dp(), 6.dp(), 6.dp(), 6.dp())
+            isClickable = true
+            setOnClickListener { buzz(it); showInfo() }
         }
-        root.addView(nowPlaying)
+        val sumBox = column()
+        sumMain = TextView(this).apply {
+            textSize = 16f; setTextColor(cKeyText); typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; text = "…"
+        }
+        sumDetail = TextView(this).apply { textSize = 13f; setTextColor(cDim); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        sumBox.addView(sumMain); sumBox.addView(sumDetail)
+        strip.addView(sumBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        strip.addView(TextView(this).apply { text = "ⓘ"; textSize = 22f; setTextColor(cDim); gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(40.dp(), 40.dp()))
+        root.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 2.dp() })
 
         // Power · Input · (gap) · Home
         val row1 = row()
@@ -352,6 +377,21 @@ class MainActivity : Activity(), Controller.Ui {
         if (tvOn == false) { send(KeyEvent.KEYCODE_POWER); toast("Turning the TV on", SWITCH_MS); return }   // no need to ask
         AlertDialog.Builder(this).setTitle("Turn the TV off?")
             .setPositiveButton("Turn off") { _, _ -> send(KeyEvent.KEYCODE_POWER); toast("Turning the TV off", SWITCH_MS) }
+            .setNeutralButton("Restart…") { _, _ -> confirmRestart() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /** A full restart, for when the TV gets stuck or slow. Needs the TV's network debugging. */
+    private fun confirmRestart() {
+        AlertDialog.Builder(this).setTitle("Restart the TV?")
+            .setMessage("The TV shuts down and starts again, like Settings → Restart on the TV. It takes about a minute; " +
+                "whatever is playing stops.")
+            .setPositiveButton("Restart") { _, _ ->
+                toast("Restarting the TV…", SWITCH_MS)
+                ctl.restartTv { ok ->
+                    toast(if (ok) "The TV is restarting: back in about a minute" else "Couldn't restart: is the TV's network debugging on?", if (ok) 15_000L else 4000L)
+                }
+            }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -482,7 +522,7 @@ class MainActivity : Activity(), Controller.Ui {
         }
         if (!ctl.key(code)) {
             val now = System.currentTimeMillis()
-            if (now - lastWarn > 3000) { lastWarn = now; toast(statusText.text.toString().ifBlank { "Not connected" }) }
+            if (now - lastWarn > 3000) { lastWarn = now; toast(routeDetail.ifBlank { "Not connected" }) }
         }
     }
 
@@ -586,14 +626,160 @@ class MainActivity : Activity(), Controller.Ui {
             }
             elevation = 12.dp().toFloat(); visibility = View.GONE
         }
+        bubble.setOnClickListener { main.removeCallbacks(hideBubble); hideBubble.run() }
+        infoLayer = buildInfo()
+        screen.addView(infoLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         screen.addView(bubble, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { marginStart = 24.dp(); marginEnd = 24.dp() })
         return screen
     }
 
-    /** Show [s] in the bubble over the arrows for a moment. */
-    private fun toast(s: String, ms: Long = 1800) {
+    // ---------------------------------------------------------------- info panel
+
+    /** The details panel: a screenshot of the TV and what it reports. Hidden until the strip is tapped. */
+    private fun buildInfo(): FrameLayout {
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#B3000000")); visibility = View.GONE; elevation = 10.dp().toFloat()
+            isClickable = true; setOnClickListener { hideInfo() }
+        }
+        val card = column().apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F2253038")); cornerRadius = 22.dp().toFloat()
+                setStroke(2.dp(), Color.parseColor("#8FA3B8"))
+            }
+            setPadding(16.dp(), 10.dp(), 16.dp(), 16.dp())
+            isClickable = true
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply { text = "On the TV now"; textSize = 18f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = "✕"; textSize = 22f; setTextColor(cKeyText); gravity = Gravity.CENTER; setOnClickListener { hideInfo() }
+        }, LinearLayout.LayoutParams(44.dp(), 44.dp()))
+        card.addView(head)
+        infoShot = android.widget.ImageView(this).apply {
+            adjustViewBounds = true; scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            setOnClickListener { takeShot() }
+            setOnLongClickListener { shot?.let { fullShot(it) }; true }
+        }
+        card.addView(infoShot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 4.dp() })
+        infoShotNote = TextView(this).apply { textSize = 12f; setTextColor(cDim); setPadding(0, 4.dp(), 0, 8.dp()) }
+        card.addView(infoShotNote)
+        infoText = TextView(this).apply { textSize = 15f; setTextColor(cKeyText); setLineSpacing(3.dp().toFloat(), 1f) }
+        card.addView(infoText)
+        card.addView(styled("📊 Statistics", 15f, cKey).apply {
+            setOnClickListener { hideInfo(); startActivity(Intent(this@MainActivity, StatsActivity::class.java)) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 48.dp()).apply { topMargin = 12.dp() })
+        val sc = ScrollView(this).apply { addView(card) }
+        layer.addView(sc, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+            setMargins(12.dp(), 56.dp(), 12.dp(), 12.dp())
+        })
+        return layer
+    }
+
+    private fun showInfo() {
+        infoExtra = emptyList()
+        fillInfo()
+        infoLayer.visibility = View.VISIBLE
+        if (shot == null) infoShot.setImageDrawable(null)
+        takeShot()
+        ctl.tvInfo { infoExtra = it; fillInfo() }
+    }
+
+    private fun hideInfo() { infoLayer.visibility = View.GONE }
+
+    private fun fillInfo() {
+        val sb = android.text.SpannableStringBuilder()
+        for ((k, v) in ctl.details() + infoExtra) {
+            val st = sb.length
+            sb.append(k).append("\n")
+            sb.setSpan(android.text.style.ForegroundColorSpan(cDim), st, sb.length, 0)
+            sb.setSpan(android.text.style.RelativeSizeSpan(0.8f), st, sb.length, 0)
+            sb.append(v).append("\n\n")
+        }
+        infoText.text = sb.trimEnd()
+    }
+
+    private var shotBusy = false
+    private fun takeShot() {
+        if (shotBusy) return
+        shotBusy = true
+        infoShotNote.text = "Taking a picture of the TV screen…"
+        ctl.screenshot { b ->
+            shotBusy = false
+            if (b == null) { infoShotNote.text = "No picture: the TV's network debugging is needed"; return@screenshot }
+            shot = b
+            infoShot.setImageBitmap(b)
+            val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK).format(java.util.Date())
+            infoShotNote.text = "Taken $t · tap to refresh · hold for full screen\nVideo from most apps shows black (copy protection)"
+        }
+    }
+
+    private fun fullShot(b: android.graphics.Bitmap) {
+        val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        d.setContentView(android.widget.ImageView(this).apply {
+            setImageBitmap(b); setBackgroundColor(Color.BLACK); setOnClickListener { d.dismiss() }
+        })
+        d.show()
+    }
+
+    @Deprecated("Back closes the details panel first")
+    override fun onBackPressed() {
+        if (infoLayer.visibility == View.VISIBLE) hideInfo() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    // ---------------------------------------------------------------- who's connected
+
+    private fun linkColour(u: TvUser): Int = when {
+        u.me -> when (routeNow) { Route.DIRECT -> Color.parseColor("#4CAF50"); Route.HA -> cAccent; Route.NONE -> Color.parseColor("#E53935") }
+        "Remote link" in u.links || u.route == Route.DIRECT.label -> Color.parseColor("#4CAF50")
+        u.route == Route.HA.label -> cAccent
+        else -> Color.parseColor("#42A5F5")
+    }
+
+    private fun renderUsers() {
+        usersRow.removeAllViews()
+        val list = ctl.users.ifEmpty { listOf(TvUser(prefs.userName, "", true, true, emptyList())) }
+        for (u in list) {
+            val chip = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = round(Color.parseColor(if (u.me) "#2C3136" else "#1E2328"), 14.dp().toFloat())
+                setPadding(10.dp(), 4.dp(), 12.dp(), 4.dp())
+                setOnClickListener { toast(if (u.me) routeDetail.ifBlank { "Not connected" } else "${u.name}: " + u.links.joinToString(" + ").ifEmpty { "connected" }) }
+                setOnLongClickListener { it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); toast(userDetails(u), 9000, small = true); true }
+            }
+            chip.addView(View(this).apply { background = round(linkColour(u), 5.dp().toFloat()) },
+                LinearLayout.LayoutParams(10.dp(), 10.dp()).apply { marginEnd = 6.dp() })
+            chip.addView(TextView(this).apply {
+                text = u.name; textSize = 13f; maxLines = 1
+                setTextColor(if (u.known) cKeyText else cDim)
+                if (u.me) typeface = Typeface.DEFAULT_BOLD
+            })
+            usersRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 30.dp()).apply { marginStart = 6.dp() })
+        }
+    }
+
+    private fun userDetails(u: TvUser): String {
+        val l = ArrayList<String>()
+        l += u.name + if (u.me) " (this phone)" else ""
+        if (u.model.isNotBlank()) l += "${u.model}" + if (u.android.isNotBlank()) " · Android ${u.android}" else ""
+        if (u.ip.isNotBlank()) l += "Address ${u.ip}"
+        if (u.me) l += "Link: ${routeDetail.ifBlank { routeNow.label }}"
+        else if (u.route.isNotBlank()) l += "Their link: ${u.route}"
+        if (u.links.isNotEmpty()) l += "Connected by: " + u.links.joinToString(", ")
+        if (u.appVersion.isNotBlank()) l += "HA Remote ${u.appVersion}"
+        else if (!u.known) l += "Not HA Remote (e.g. Home Assistant, a computer, another remote app)"
+        if (u.sinceSec >= 0) l += "Remote open for ${Controller.ago(u.sinceSec)}"
+        if (u.action.isNotBlank()) l += "Last: ${u.action}" + if (u.actionAgo >= 0) ", ${Controller.ago(u.actionAgo)} ago" else ""
+        return l.joinToString("\n")
+    }
+
+    /** Show [s] in the bubble over the arrows for a moment. [small]: smaller text, left aligned (details). */
+    private fun toast(s: String, ms: Long = 1800, small: Boolean = false) {
         bubble.text = s
+        bubble.textSize = if (small) 15f else 20f
+        bubble.gravity = if (small) Gravity.START else Gravity.CENTER
         val a = IntArray(2); val b = IntArray(2)
         padHolder.getLocationInWindow(a); screen.getLocationInWindow(b)
         bubble.translationY = (a[1] - b[1] + 24.dp()).toFloat()
@@ -605,18 +791,19 @@ class MainActivity : Activity(), Controller.Ui {
     // ---------------------------------------------------------------- Controller.Ui
 
     override fun onRoute(route: Route, detail: String) {
-        statusText.text = detail
-        statusDot.background = round(when (route) {
-            Route.DIRECT -> Color.parseColor("#4CAF50")
-            Route.HA -> cAccent
-            Route.NONE -> Color.parseColor("#E53935")
-        }, 6.dp().toFloat())
+        routeNow = route; routeDetail = detail
+        renderUsers()
     }
 
-    override fun onNowPlaying(text: String) {
-        nowPlaying.text = text
+    override fun onSummary(main: String, detail: String) {
+        sumMain.text = main.ifEmpty { if (routeNow == Route.NONE) routeDetail.ifBlank { "Not connected" } else "…" }
+        sumDetail.text = detail
+        sumDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
         chText.text = if (ctl.onLiveTv) "CH" else "▲ ▼"
+        if (infoLayer.visibility == View.VISIBLE) fillInfo()
     }
+
+    override fun onUsers(users: List<TvUser>) = renderUsers()
 
     override fun onMessage(text: String) = toast(text)
 

@@ -102,11 +102,24 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
         return Msg(cmd, a0, a1, d)
     }
 
+    /** This phone's address as the TV sees it (known after the first [run]). */
+    @Volatile var localIp: String = ""
+        private set
+
     /** Run [command] in the TV's shell and return what it printed. Throws on failure. */
-    fun run(command: String, allowWaitMs: Int = 60_000): String {
+    fun run(command: String, allowWaitMs: Int = 60_000): String = String(open("shell:$command", allowWaitMs))
+
+    /** Open one of adbd's own services (e.g. "reboot:"). */
+    fun service(name: String): ByteArray = open(name, 60_000)
+
+    /** Run [command] without a terminal: the output's bytes come back untouched (e.g. a PNG). */
+    fun bytes(command: String): ByteArray = open("exec:$command", 60_000)
+
+    private fun open(service: String, allowWaitMs: Int): ByteArray {
         val (privKey, pubKey) = keys()
         Socket().use { s ->
             s.connect(InetSocketAddress(host, port), 4000)
+            localIp = s.localAddress?.hostAddress ?: ""
             s.soTimeout = 8000
             s.tcpNoDelay = true
             val inp = DataInputStream(s.getInputStream().buffered()); val out = s.getOutputStream()
@@ -133,20 +146,18 @@ class AdbShell(private val host: String, private val port: Int = 5555) {
             }
             s.soTimeout = 15_000
             val local = 1
-            write(out, OPEN, local, 0, "shell:$command\u0000".toByteArray())
-            val text = StringBuilder()
-            var remote = 0
+            write(out, OPEN, local, 0, "$service\u0000".toByteArray())
+            val data = java.io.ByteArrayOutputStream()
             while (true) {
                 val m = read(inp)
                 when (m.cmd) {
-                    OKAY -> remote = m.a0
-                    WRTE -> { text.append(String(m.data)); write(out, OKAY, local, m.a0) }
+                    OKAY -> {}
+                    WRTE -> { data.write(m.data); write(out, OKAY, local, m.a0) }
                     CLSE -> { if (m.a0 != 0) write(out, CLSE, local, m.a0); break }
                     else -> {}
                 }
-                if (remote < 0) break
             }
-            return text.toString()
+            return data.toByteArray()
         }
     }
 }

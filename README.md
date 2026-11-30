@@ -4,7 +4,7 @@ A phone remote for TVs and other media devices, for Android 10 and newer. Starte
 [HA Keypad](https://github.com/harrowmd/android-home-assistant-keypad) (shared: Home Assistant
 connection, debug log, self-update), with a new screen made for remote control.
 
-## What it does (v0.1)
+## What it does (v0.2)
 
 - **Android TV / Google TV** (TCL, Sony, Philips, Hisense…), **straight over Wi-Fi**, using the
   Android TV Remote protocol (v2). The same protocol is used by the Google TV app's remote.
@@ -34,7 +34,21 @@ connection, debug log, self-update), with a new screen made for remote control.
 - **TV off:** the buttons dim and do nothing, except Power.
 - **TV settings:** from the top of the app's Settings screen.
 - **Volume buttons:** the phone's own volume buttons change the TV's volume while the remote is open.
-- **Now playing** from HA's media player (for example Google Cast), when one is set for the device.
+- **Status strip** (new in 0.2): the app or input on screen ("Freeview Play", "HDMI 1 (DVD)"), what's
+  playing ("▶ Title", for apps that report it) and the volume. Tap it for details: a **screenshot** of
+  the TV (menus and home screen; protected video shows black), the app's package and version, the TV
+  model, Android version and time since its last restart. Falls back to HA's media player when set.
+- **Who's connected** (new in 0.2): name chips at the top replace the link dot, for this phone and
+  anything else connected to the TV (other phones, Home Assistant, computers). Hold a chip for its
+  model, address, connection type, how long it has had the remote open, and its last action. Set
+  your name in Settings (default: the phone's own name). Phones running HA Remote share this
+  through a small name card each leaves in the TV's temporary folder while the remote is open.
+- **Restart the TV** (new in 0.2): hold Power → Restart…, a clean restart like the TV's own
+  Settings → Restart. Needs network debugging.
+- **Statistics** (new in 0.2): Today / 7 days / 30 days of TV on-time, time per app, time per input
+  and who used the remote. The TV keeps only 24 hours of history, so each phone copies it into a
+  shared history file on the TV when the remote opens (and every 15 minutes while open); days nobody
+  opened the remote show as "no history". Needs network debugging.
 - **Several devices:** tap the name at the top to switch.
 
 ## Planned
@@ -54,5 +68,7 @@ published on GitHub with the asset named `m21haremote.apk`; the app checks that 
 
 Everything is set on the phone: device addresses, the HA address and the token. Nothing about a
 particular house is built into the app. The pairing and debugging keys are made on the phone, kept
-in the app's private folder, and never leave it. The debug log (`Documents/HARemote/ha-remote-log.txt`) never holds
+in the app's private folder, and never leave it. With network debugging on, HA Remote keeps a few small
+files on the TV, in `/data/local/tmp/haremote` (name cards, the viewing history and the remote-use log):
+anyone with debugging access to the TV can read them, and they are cleared by deleting that folder. The debug log (`Documents/HARemote/ha-remote-log.txt`) never holds
 the token.

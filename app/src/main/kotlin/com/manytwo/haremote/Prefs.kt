@@ -38,7 +38,29 @@ enum class Route(val label: String) { DIRECT("Wi-Fi direct"), HA("via Home Assis
 
 /** All settings live on the phone only. Nothing personal is built into the app. */
 class Prefs(context: Context) {
+    private val ctx = context.applicationContext
     private val p = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
+
+    /**
+     * The name other phones see while this one is connected to the TV. Empty = the phone's own
+     * name (Settings → About phone → Device name), else its model.
+     */
+    var userName: String
+        get() = p.getString("user_name", "")?.takeIf { it.isNotBlank() } ?: defaultUserName()
+        set(v) = p.edit().putString("user_name", v.trim()).apply()
+
+    val userNameSet get() = p.getString("user_name", "")?.isNotBlank() == true
+
+    fun defaultUserName(): String {
+        val n = try { android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME) } catch (_: Exception) { null }
+        return n?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+    }
+
+    /** A random id for this install: names this phone's card on the TV. */
+    val installId: String
+        get() = p.getString("install_id", null) ?: java.util.UUID.randomUUID().toString().take(12).also {
+            p.edit().putString("install_id", it).apply()
+        }
 
     /** e.g. https://home.example.com:8123 — optional: the remote works without HA too. */
     var serverUrl: String

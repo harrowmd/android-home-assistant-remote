@@ -142,6 +142,20 @@ class SettingsActivity : Activity(), HaClient.Listener {
         button("⚙ Open the TV's own settings") {
             setResult(RESULT_OK, Intent().putExtra(EXTRA_SEND_KEY, android.view.KeyEvent.KEYCODE_SETTINGS)); finish()
         }
+        button("📊 Statistics: what's been watched") { startActivity(Intent(this, StatsActivity::class.java)) }
+        heading("Your name")
+        note("Shown on the remote, and to anyone else using HA Remote with the same TV. " +
+            "Each phone leaves a small name card on the TV (in its temporary folder) while the remote is open; " +
+            "this needs the TV's network debugging.")
+        val nr = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val name = EditText(this).apply {
+            setText(if (prefs.userNameSet) prefs.userName else ""); hint = prefs.defaultUserName(); setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        nr.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        button("Save name", nr) { prefs.userName = name.text.toString(); toast("Name: ${prefs.userName}") }
+        body.addView(nr)
+
         heading("Devices")
         note("Android TV / Google TV sets (TCL, Sony, Philips, Hisense…) are controlled straight over Wi-Fi once paired. " +
             "If the Wi-Fi link is down, the remote goes through Home Assistant when a remote entity is set.")

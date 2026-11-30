@@ -22,6 +22,8 @@ object AppNames {
         "com.tcl.tv" to "TV inputs (TCL)", "com.tcl.ui_mediaCenter" to "Media player (TCL)",
         "com.tcl.waterfall.overseas" to "Streaming channels (TCL)", "com.tcl.browser" to "Browser (TCL)",
         "com.tcl.gallery" to "Gallery (TCL)", "com.tcl.dashboard" to "Dashboard (TCL)",
+        "uk.co.freeview.systemdistributor" to "Freeview Play", "com.google.android.tvlauncher" to "Home screen", "com.android.systemui" to "System screens",
+        "com.google.android.apps.tv.launcherx" to "Home screen",
         "com.tcl.MultiScreenInteraction_TV" to "Screen share (TCL)", "com.tcl.smartalexa" to "Alexa (TCL)",
     )
     private val filler = setOf("com", "org", "net", "uk", "co", "tv", "android", "app", "apps", "mobile", "stable",

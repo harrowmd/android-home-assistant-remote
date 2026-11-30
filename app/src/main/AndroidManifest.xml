@@ -36,6 +36,11 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.HARemote.Settings" />
 
+        <activity
+            android:name=".StatsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HARemote.Settings" />
+
         <receiver
             android:name=".InstallReceiver"
             android:exported="false" />
