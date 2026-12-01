@@ -4,7 +4,7 @@ A phone remote for TVs and other media devices, for Android 10 and newer. Starte
 [HA Keypad](https://github.com/harrowmd/android-home-assistant-keypad) (shared: Home Assistant
 connection, debug log, self-update), with a new screen made for remote control.
 
-## What it does (v0.2.2)
+## What it does (v0.2.3)
 
 - **Android TV / Google TV** (TCL, Sony, Philips, Hisense…), **straight over Wi-Fi**, using the
   Android TV Remote protocol (v2). The same protocol is used by the Google TV app's remote.
@@ -26,8 +26,8 @@ connection, debug log, self-update), with a new screen made for remote control.
   `remote.turn_on` with an `activity`.
 - **Remote keys:**
   - power (hold, then confirm to turn off), input list, home (hold);
-  - arrows + OK (hold OK for a long press), or a swipe pad; Options = a held OK;
-  - back, keyboard, number pad;
+  - arrows + OK (hold OK for a long press), or a swipe pad; Options = a held OK (hold Options briefly);
+  - back (hold briefly), keyboard, number pad;
   - volume and mute; channel up/down (in streaming apps these move up/down instead);
   - play/pause, rewind/fast-forward, previous/next;
   - a pad of numbers, colour keys, info, guide, subtitles, audio track, TV, search and Assistant.

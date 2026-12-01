@@ -45,6 +45,8 @@ import kotlin.math.abs
 
 /** How long a big-change button (app, input, power) must be held. */
 private const val HOLD_MS = 650L
+/** Shorter hold for Back and Options: enough to stop a brush of the thumb, quick to use on purpose. */
+private const val SHORT_HOLD_MS = 350L
 /** Brightness of buttons while the TV is off. */
 private const val DIM = 0.22f
 /** How long "Switching to …" stays up: the TV is slow to switch. */
@@ -207,11 +209,11 @@ class MainActivity : Activity(), Controller.Ui {
 
         // Back · Home · pad/swipe switch · Menu
         val row2 = row()
-        row2.addView(key("↩ Back", KeyEvent.KEYCODE_BACK, size = 15f), weight())
+        row2.addView(held("↩ Back", 15f, cKey, "go back", ms = SHORT_HOLD_MS) { send(KeyEvent.KEYCODE_BACK) }, weight())
         row2.addView(action("⌨", 22f) { toggleKeyboard() }, weight())
         row2.addView(action("123", 15f) { numberPad() }, weight())
         row2.addView(action("Pad ⇄", 14f) { prefs.touchpad = !prefs.touchpad; buildPad() }, weight())
-        row2.addView(action("Options", 13f) { holdOk() }, weight())
+        row2.addView(held("Options", 13f, cKey, "open options", ms = SHORT_HOLD_MS) { holdOk() }, weight())
         root.addView(row2, rowParams(52))
 
         // Volume | media | channel
@@ -354,7 +356,8 @@ class MainActivity : Activity(), Controller.Ui {
      * for [HOLD_MS]; a quick tap just says "Hold to [what]".
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun held(label: String, size: Float, bg: Int, what: String, dims: Boolean = true, act: () -> Unit): TextView {
+    private fun held(label: String, size: Float, bg: Int, what: String, dims: Boolean = true,
+                     ms: Long = HOLD_MS, act: () -> Unit): TextView {
         val v = styled(label, size, bg)
         if (dims) dimmable.add(v)
         var done = false
@@ -362,7 +365,7 @@ class MainActivity : Activity(), Controller.Ui {
         v.setOnTouchListener { view, e ->
             if (dims && tvOff()) return@setOnTouchListener true
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { done = false; view.alpha = 0.6f; buzz(view); main.postDelayed(fire, HOLD_MS) }
+                MotionEvent.ACTION_DOWN -> { done = false; view.alpha = 0.6f; buzz(view); main.postDelayed(fire, ms) }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(fire); view.alpha = 1f
                     if (e.actionMasked == MotionEvent.ACTION_UP && !done) toast("Hold to $what")
