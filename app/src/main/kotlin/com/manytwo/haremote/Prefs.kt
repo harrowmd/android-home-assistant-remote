@@ -10,7 +10,7 @@ import org.json.JSONObject
  *  - [host]: Wi-Fi address for direct control (Android TV / Google TV, paired once).
  *  - [haRemote]: Home Assistant remote.* entity (e.g. from the Android TV Remote integration).
  *  - [haMedia]: Home Assistant media_player.* entity, for "now playing" and power state.
- * Later: IR code set (phone IR blaster) and Bluetooth keyboard/mouse.
+ * Also per input: an IR code set (phone IR blaster) and a computer worked as keyboard / touchpad.
  */
 data class Device(
     val id: String,
@@ -96,17 +96,19 @@ class Prefs(context: Context) {
      * Your own note for one of a TV's inputs: a name ("DVD"), whether it's not in use, and the IR
      * code set ([IrBlaster.SETS]) of the device on it, controlled by this phone's IR blaster.
      */
-    data class InputNote(val name: String = "", val unused: Boolean = false, val ir: String = "")
+    data class InputNote(val name: String = "", val unused: Boolean = false, val ir: String = "",
+                         /** Network address of a computer on this input (running haremote-pi), worked as its keyboard / mouse. */
+                         val pc: String = "")
 
     fun inputNote(deviceId: String, input: String): InputNote {
         val o = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}").optJSONObject(input) ?: return InputNote()
-        return InputNote(o.optString("name"), o.optBoolean("unused"), o.optString("ir"))
+        return InputNote(o.optString("name"), o.optBoolean("unused"), o.optString("ir"), o.optString("pc"))
     }
 
     fun setInputNote(deviceId: String, input: String, note: InputNote) {
         val all = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}")
-        if (note.name.isBlank() && !note.unused && note.ir.isBlank()) all.remove(input)
-        else all.put(input, org.json.JSONObject().put("name", note.name.trim()).put("unused", note.unused).put("ir", note.ir))
+        if (note.name.isBlank() && !note.unused && note.ir.isBlank() && note.pc.isBlank()) all.remove(input)
+        else all.put(input, org.json.JSONObject().put("name", note.name.trim()).put("unused", note.unused).put("ir", note.ir).put("pc", note.pc))
         p.edit().putString("inputs:$deviceId", all.toString()).apply()
     }
 
@@ -129,6 +131,12 @@ class Prefs(context: Context) {
     var irBursts: Int
         get() = p.getInt("ir_bursts", 2).coerceIn(1, 3)
         set(v) = p.edit().putInt("ir_bursts", v.coerceIn(1, 3)).apply()
+
+    /** This phone's key for computers running haremote-pi (made once; they remember it when paired). */
+    val pcKey: String
+        get() = p.getString("pc_key", null) ?: java.util.UUID.randomUUID().toString().replace("-", "").also {
+            p.edit().putString("pc_key", it).apply()
+        }
 
     var vibrate: Boolean
         get() = p.getBoolean("vibrate", true)

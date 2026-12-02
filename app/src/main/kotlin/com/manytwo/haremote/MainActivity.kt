@@ -117,6 +117,17 @@ class MainActivity : Activity(), Controller.Ui {
     override fun onResume() {
         super.onResume()
         shown = true; noLinkWarned = false
+        PcLink.listener = object : PcLink.Listener {
+            override fun onPcState(state: PcLink.State, host: String, why: String) {
+                when (state) {
+                    PcLink.State.ON -> toast("Keyboard & touchpad connected to $host", 2500)
+                    PcLink.State.PAIR -> onMessage("$host doesn't know this phone yet. On the computer run:\n" +
+                        "sudo haremote-pi --pair\nthen within 2 minutes hold Input, hold its input and tap Connect.")
+                    else -> {}
+                }
+                ctl.refresh()
+            }
+        }
         val d = prefs.current()
         deviceName.text = d?.name ?: "No device"
         // The name is only needed to switch between several devices: with one, it is just "TV".
@@ -134,6 +145,9 @@ class MainActivity : Activity(), Controller.Ui {
     override fun onPause() {
         super.onPause()
         shown = false; main.removeCallbacks(noLinkCheck)
+        PcLink.listener = null
+        PcLink.stop()
+        pcMode = null
         ctl.stop()
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         netCallback = null
@@ -214,7 +228,11 @@ class MainActivity : Activity(), Controller.Ui {
         row2.addView(held("↩ Back", 15f, cKey, "go back", ms = SHORT_HOLD_MS) { send(KeyEvent.KEYCODE_BACK) }, weight())
         row2.addView(action("⌨", 22f) { toggleKeyboard() }, weight())
         row2.addView(action("123", 15f) { numberPad() }, weight())
-        row2.addView(action("Pad ⇄", 14f) { prefs.touchpad = !prefs.touchpad; buildPad() }, weight())
+        row2.addView(action("Pad ⇄", 14f) {
+            // On a computer's input: touchpad ⇄ arrow keys; elsewhere: arrows ⇄ swipe pad.
+            if (pcMode != null) pcArrows = !pcArrows else prefs.touchpad = !prefs.touchpad
+            buildPad()
+        }, weight())
         row2.addView(held("Options", 13f, cKey, "open options", ms = SHORT_HOLD_MS) { holdOk() }, weight())
         root.addView(row2, rowParams(52))
 
@@ -270,7 +288,7 @@ class MainActivity : Activity(), Controller.Ui {
                 override fun afterTextChanged(s: Editable?) {
                     val now = s?.toString() ?: ""
                     if (settingText) { sentText = now; return }
-                    if (!ctl.canType) { toast("Typing needs the Wi-Fi link to the TV"); return }
+                    if (!ctl.canType) { toast(if (ctl.pcTarget() != null) "Not connected to the computer yet" else "Typing needs the Wi-Fi link to the TV"); return }
                     // The TV types at its cursor: delete what changed, then type the new end.
                     val same = now.commonPrefixWith(sentText).length
                     repeat(sentText.length - same) { ctl.key(KeyEvent.KEYCODE_DEL) }
@@ -301,7 +319,11 @@ class MainActivity : Activity(), Controller.Ui {
     /** Arrow buttons around OK, or the swipe pad. */
     private fun buildPad() {
         padHolder.removeAllViews()
-        if (prefs.touchpad) {
+        if (pcMode != null && !pcArrows) {
+            padHolder.addView(TouchPad(this), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return
+        }
+        if (prefs.touchpad && pcMode == null) {
             padHolder.addView(SwipePad(this), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             return
         }
@@ -463,7 +485,7 @@ class MainActivity : Activity(), Controller.Ui {
                     n.unused -> " · not in use"
                     n.name.isNotBlank() -> " · " + n.name
                     else -> ""
-                } + if (ctl.hasIr && IrBlaster.set(n.ir) != null) " · IR" else ""
+                } + (if (ctl.hasIr && IrBlaster.set(n.ir) != null) " · IR" else "") + if (n.pc.isNotBlank()) " · ⌨" else ""
                 t.setTextColor(cKeyText); t.alpha = if (n.unused) 0.35f else 1f
                 return t
             }
@@ -519,10 +541,26 @@ class MainActivity : Activity(), Controller.Ui {
             }
             box.addView(irGroup)
         }
-        AlertDialog.Builder(this).setTitle(input.label).setView(ScrollView(this).apply { addView(box) })
+        // A computer on this input (running haremote-pi): the phone as its keyboard and touchpad.
+        box.addView(TextView(this).apply {
+            text = "A computer on this input: its network address (e.g. 192.168.1.20). It needs the small " +
+                "HA Remote helper installed (see the README). Leave empty if none."
+            textSize = 13f; setPadding(0, 12.dp(), 0, 4.dp())
+        })
+        val pc = EditText(this).apply {
+            setText(note.pc); hint = "Computer's address"; isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        box.addView(pc)
+                AlertDialog.Builder(this).setTitle(input.label).setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Save") { _, _ ->
                 val ir = if (ctl.hasIr) (irGroup.findViewById<View>(irGroup.checkedRadioButtonId)?.tag as? String).orEmpty() else note.ir
-                prefs.setInputNote(devId, input.label, Prefs.InputNote(name.text.toString(), unused.isChecked, ir)); changed()
+                val addr = pc.text.toString().trim()
+                prefs.setInputNote(devId, input.label, Prefs.InputNote(name.text.toString(), unused.isChecked, ir, addr)); changed()
+                // "Connect": try at once (also the step after pairing on the computer).
+                if (addr.isNotEmpty()) PcLink.connect(addr, prefs.pcKey, android.os.Build.MODEL)
+                pcTried = System.currentTimeMillis()
+                ctl.refresh()
             }
             .setNeutralButton("Clear") { _, _ -> prefs.setInputNote(devId, input.label, Prefs.InputNote()); changed() }
             .setNegativeButton("Cancel", null).show()
@@ -641,7 +679,12 @@ class MainActivity : Activity(), Controller.Ui {
 
     private fun showKeyboard(text: String?, label: String) {
         if (text != null) { settingText = true; kbEdit.setText(text); kbEdit.setSelection(text.length); settingText = false }
-        kbLabel.text = if (label.isNotBlank()) "TV asks: $label" else if (ctl.canType) "Typing on the TV" else "Typing needs the Wi-Fi link to the TV"
+        kbLabel.text = when {
+            ctl.pcTarget() != null -> if (ctl.canType) "Typing on the computer" else "Not connected to the computer yet"
+            label.isNotBlank() -> "TV asks: $label"
+            ctl.canType -> "Typing on the TV"
+            else -> "Typing needs the Wi-Fi link to the TV"
+        }
         kbPanel.visibility = View.VISIBLE
         kbEdit.requestFocus()
         getSystemService(InputMethodManager::class.java).showSoftInput(kbEdit, InputMethodManager.SHOW_IMPLICIT)
@@ -899,6 +942,95 @@ class MainActivity : Activity(), Controller.Ui {
         sumDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
         chText.text = if (ctl.onLiveTv) "CH" else "▲ ▼"
         if (infoLayer.visibility == View.VISIBLE) fillInfo()
+        checkPc()
+    }
+
+    // ---------------------------------------------------------------- computer keyboard / touchpad
+
+    /** Address of the computer the pad works as a touchpad for, or null (the usual remote pad). */
+    private var pcMode: String? = null
+    /** On a computer's input, show the arrow keys instead of the touchpad (Pad ⇄). */
+    private var pcArrows = false
+    private var pcTried = 0L
+
+    /** On an input with a computer: connect to it and turn the pad into a touchpad. */
+    private fun checkPc() {
+        val t = ctl.pcTarget()
+        if (t != pcMode) { pcMode = t; buildPad() }
+        if (t == null) { if (PcLink.state != PcLink.State.OFF) PcLink.stop(); return }
+        if (PcLink.on(t) || (PcLink.host == t && PcLink.state == PcLink.State.CONNECTING)) return
+        // Not paired yet: wait for "Connect" in the input's dialog rather than asking again and again.
+        if (PcLink.host == t && PcLink.state == PcLink.State.PAIR) return
+        val now = System.currentTimeMillis()
+        if (now - pcTried > 10_000) { pcTried = now; PcLink.connect(t, prefs.pcKey, android.os.Build.MODEL) }
+    }
+
+    /**
+     * The pad as a laptop touchpad for the computer: drag to move the pointer, tap = left click,
+     * two-finger tap = right click, two-finger drag = scroll; Left / Right buttons below
+     * (hold Left and drag to select or move things).
+     */
+    @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+    private inner class TouchPad(ctx: Context) : LinearLayout(ctx) {
+        private var lx = 0f; private var ly = 0f; private var fx = 0f; private var fy = 0f
+        private var t0 = 0L; private var moved = false; private var fingers = 1
+        private var scrollAcc = 0f; private var held = 0
+        private val pad = object : View(ctx) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cDim; textAlign = Paint.Align.CENTER; textSize = 14 * dp }
+            override fun onDraw(c: Canvas) {
+                super.onDraw(c)
+                c.drawText("Touchpad · tap = click · 2 fingers: tap = right click, drag = scroll", width / 2f, height / 2f, paint)
+            }
+        }
+
+        init {
+            orientation = VERTICAL
+            pad.background = round(Color.parseColor("#1B1F23"), 18.dp().toFloat())
+            addView(pad, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            val btns = LinearLayout(ctx)
+            fun mb(label: String, bit: Int) = styled(label, 15f, cKey).apply {
+                setOnTouchListener { v, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { v.alpha = 0.6f; buzz(v); held = held or bit; PcLink.buttons(held) }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.alpha = 1f; held = held and bit.inv(); PcLink.buttons(held) }
+                    }
+                    true
+                }
+            }
+            btns.addView(mb("Left", 1), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { setMargins(0, 0, 4.dp(), 0) })
+            btns.addView(mb("Right", 2), LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { setMargins(4.dp(), 0, 0, 0) })
+            addView(btns, LayoutParams(LayoutParams.MATCH_PARENT, 56.dp()).apply { topMargin = 6.dp() })
+            pad.setOnTouchListener { _, e -> touch(e); true }
+        }
+
+        private fun touch(e: MotionEvent) {
+            val speed = 1.6f
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lx = e.x; ly = e.y; fx = e.x; fy = e.y; t0 = System.currentTimeMillis(); moved = false; fingers = 1; scrollAcc = 0f }
+                MotionEvent.ACTION_POINTER_DOWN -> { fingers = maxOf(fingers, e.pointerCount); lx = e.getX(0); ly = e.getY(0) }
+                MotionEvent.ACTION_MOVE -> {
+                    val x = e.getX(0); val y = e.getY(0)
+                    val dx = x - lx; val dy = y - ly
+                    if (abs(x - fx) > 12.dp() || abs(y - fy) > 12.dp()) moved = true
+                    if (e.pointerCount >= 2) {
+                        scrollAcc += dy
+                        val step = 24.dp()
+                        val n = (scrollAcc / step).toInt()
+                        if (n != 0) { PcLink.move(0, 0, -n); scrollAcc -= n * step }
+                    } else if (fingers == 1) {
+                        // Faster swipes move further (a little acceleration, like a laptop pad).
+                        val acc = 1f + minOf(2f, (abs(dx) + abs(dy)) / (12 * dp))
+                        PcLink.move((dx * speed * acc / dp).toInt(), (dy * speed * acc / dp).toInt())
+                    }
+                    lx = x; ly = y
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved && System.currentTimeMillis() - t0 < 300) {
+                        buzz(pad); PcLink.click(if (fingers >= 2) 2 else 1)
+                    }
+                }
+            }
+        }
     }
 
     override fun onUsers(users: List<TvUser>) = renderUsers()

@@ -4,7 +4,7 @@ A phone remote for TVs and other media devices, for Android 10 and newer. Starte
 [HA Keypad](https://github.com/harrowmd/android-home-assistant-keypad) (shared: Home Assistant
 connection, debug log, self-update), with a new screen made for remote control.
 
-## What it does (v0.3)
+## What it does (v0.4)
 
 - **Android TV / Google TV** (TCL, Sony, Philips, Hisense…), **straight over Wi-Fi**, using the
   Android TV Remote protocol (v2). The same protocol is used by the Google TV app's remote.
@@ -68,14 +68,36 @@ connection, debug log, self-update), with a new screen made for remote control.
   Code sets built in so far: Samsung Blu-ray / DVD (BD-F5100, BD-E5300, BD-D5300…). Phones without
   an IR blaster don't see any of this.
 - **CH ∧ ∨ on HDMI / AV inputs** (0.3) no longer step through the TV's inputs: use Input.
+- **Computer on an input: keyboard & touchpad over Wi-Fi** (new in 0.4), e.g. a Raspberry Pi on
+  HDMI 2. Install the small helper on the computer (below), then hold Input, hold that input and
+  type the computer's address. While the TV shows that input, the pad becomes a **touchpad** (drag
+  to move, tap = click, two-finger tap = right click, two-finger drag = scroll, Left / Right buttons
+  below: hold Left and drag to select), Pad ⇄ gives arrow keys (OK = Enter, Back = Esc), ⌨ types on
+  the computer and the 123 pad sends digits. Volume, power and Input stay with the TV. Several phones
+  can be connected at once (they share the pointer).
 - **Several devices:** tap the name at the top to switch (the name shows only when there are several).
 
 ## Planned
 
 1. **IR:** more code sets (other Blu-ray / DVD players, soundbars, TVs).
-2. **Bluetooth:** keyboard and mouse (air-mouse pointer).
-3. **Casting:** phone photos, videos and music to the TV; screen mirroring.
-4. **Other media devices** in Home Assistant (`media_player.*`).
+2. **Casting:** phone photos, videos and music to the TV; screen mirroring.
+3. **Other media devices** in Home Assistant (`media_player.*`).
+
+## Computer helper (keyboard & touchpad)
+
+For a Raspberry Pi (Raspberry Pi OS Bookworm or later) or other Debian-based Linux computer on
+one of the TV's inputs. The `pi/` folder holds `haremote-pi.py`, which makes a virtual keyboard
+and mouse (like plugging in USB ones, so it works with any desktop, Wayland or X) and takes keys
+and pointer moves from the app on TCP port 8790. Install, from a copy of the `pi/` folder:
+
+    sudo sh install.sh
+
+Then pair each phone once: on the computer run `sudo haremote-pi --pair`, and within 2 minutes,
+in the app, hold Input, hold the computer's input, type its address and tap Save. Each phone has
+its own random key, which the computer remembers. `sudo haremote-pi --list` shows paired phones;
+`sudo haremote-pi --forget` forgets them all. Text is typed for the computer's keyboard layout
+(`/etc/default/keyboard`; UK and US symbols). The link is not encrypted: it is meant for a home
+network, so don't type important passwords through it, and don't forward port 8790 on your router.
 
 ## Building
 

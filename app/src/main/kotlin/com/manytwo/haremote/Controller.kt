@@ -6,7 +6,7 @@ import org.json.JSONObject
 /**
  * Sends the remote's commands to the current device by the best route that works now:
  * Wi-Fi direct to the TV if it is paired and reachable, else Home Assistant.
- * (Phone IR and Bluetooth will be added as further routes.)
+ * (Phone IR and a computer helper over Wi-Fi are further routes, per TV input.)
  */
 class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Listener, HaClient.Listener {
 
@@ -100,6 +100,11 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
     /** [direction]: AtvRemote.SHORT, START_LONG or END_LONG. Returns false if nothing could take it. */
     fun key(code: Int, direction: Int = AtvRemote.SHORT): Boolean {
         val d = device ?: return false
+        pcTarget()?.let { _ -> PcLink.keyName(code)?.let { k ->
+            // A computer on this input: the key goes to it as a keyboard key.
+            if (direction != AtvRemote.END_LONG) { did("${keyName(code)} (computer)"); PcLink.tap(k) }
+            return true
+        } }
         irTarget()?.let { set -> irButton(set, code)?.let { b ->
             // The player gets the key by IR; a held key is sent once (IR has no "hold").
             if (direction != AtvRemote.END_LONG) { did("${keyName(code)} (IR)"); IrBlaster.send(prefs.appContext, set, b) }
@@ -167,10 +172,31 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
     }
 
     /** Typing needs the direct link (HA's TV integration can't type into the TV). */
-    val canType get() = route == Route.DIRECT
+    val canType get() = route == Route.DIRECT || pcTarget()?.let { PcLink.on(it) } == true
 
     /** Type [t] at the TV's cursor. */
-    fun text(t: String) { did("typed"); atv?.text(t) }
+    fun text(t: String) {
+        did("typed")
+        if (pcTarget() != null) PcLink.type(t) else atv?.text(t)
+    }
+
+    /** The input the TV is showing, if it says (only while network debugging works). */
+    private fun currentInput(): TvInput? {
+        if (frontApp !in LIVE_TV_APPS) return null
+        val id = status.inputId.ifEmpty { return null }
+        return inputsCache?.firstOrNull { it.id == id }
+    }
+
+    /**
+     * Address of the computer on the input the TV is showing (set by holding the input in the
+     * Input list), or null. The phone is its keyboard and touchpad there.
+     */
+    fun pcTarget(): String? {
+        if (power == false) return null
+        val d = device ?: return null
+        val i = currentInput() ?: return null
+        return prefs.inputNote(d.id, i.label).pc.ifBlank { null }
+    }
 
     private fun did(what: String) { lastAction = what; lastActionAt = System.currentTimeMillis(); actionCount++ }
 
@@ -318,8 +344,18 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         else -> "🔊 $volLevel"
     }
 
+    /** Redraw the status strip (e.g. the link to a computer came up). */
+    fun refresh() = summary()
+
     private fun summary() {
-        val ir = irTarget()?.let { "IR → ${it.name}" }.orEmpty()
+        val ir = irTarget()?.let { "IR → ${it.name}" }
+            ?: pcTarget()?.let { "⌨ " + when (PcLink.state.takeIf { _ -> PcLink.host == it }) {
+                PcLink.State.ON -> "keyboard & mouse"
+                PcLink.State.PAIR -> "computer: needs pairing"
+                PcLink.State.FAILED -> "computer: no answer"
+                else -> "connecting…"
+            } }
+            ?: ""
         val parts = if (power == false) emptyList() else listOf(ir, playingLabel(), volumeLabel()).filter { it.isNotEmpty() }
         ui.onSummary(appLabel(), parts.joinToString("  ·  "))
     }
