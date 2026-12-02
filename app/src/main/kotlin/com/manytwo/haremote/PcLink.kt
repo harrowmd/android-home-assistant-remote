@@ -50,7 +50,7 @@ object PcLink {
         main.post { listener?.onPcState(s, h, w) }
     }
 
-    /** Connect to the helper at [address] ("192.168.21.44" or "host:port"), as [name] with [key]. */
+    /** Connect to the helper at [address] ("192.168.1.20" or "host:port"), as [name] with [key]. */
     fun connect(address: String, key: String, name: String) {
         if (host == address && (state == State.ON || state == State.CONNECTING)) return
         stop()
