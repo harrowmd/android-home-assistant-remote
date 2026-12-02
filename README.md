@@ -4,7 +4,7 @@ A phone remote for TVs and other media devices, for Android 10 and newer. Starte
 [HA Keypad](https://github.com/harrowmd/android-home-assistant-keypad) (shared: Home Assistant
 connection, debug log, self-update), with a new screen made for remote control.
 
-## What it does (v0.2.3)
+## What it does (v0.3)
 
 - **Android TV / Google TV** (TCL, Sony, Philips, Hisense…), **straight over Wi-Fi**, using the
   Android TV Remote protocol (v2). The same protocol is used by the Google TV app's remote.
@@ -58,11 +58,21 @@ connection, debug log, self-update), with a new screen made for remote control.
 - **"No connection" bubble** (0.2.2): if the remote can't reach the TV for a few seconds, or a
   button does nothing, a bubble says why: "No connection: is your Wi-Fi turned on?" when the phone
   is off Wi-Fi, "pair again" when the TV has forgotten the phone, or "is the TV switched on?".
-- **Several devices:** tap the name at the top to switch.
+- **IR blaster** (new in 0.3, phones that have one, e.g. Oscal/Blackview Pilot): work a device on
+  one of the TV's inputs by IR, such as a Samsung Blu-ray player on HDMI 1. Hold Input, hold that
+  input and pick the device's code set. While the TV shows that input, arrows, OK, Back,
+  play/pause, ⏪ ⏩, ⏮ ⏭ and the 123 pad (numbers, stop, info, subtitles, audio, disc menu, colours)
+  go to the device by IR; Options opens its Tools menu; volume stays with the TV. Hold Power for
+  the device's power, eject and all its other buttons. A beep confirms each IR key (Settings →
+  Options), where you can also choose to send each press once, twice (usual) or three times.
+  Code sets built in so far: Samsung Blu-ray / DVD (BD-F5100, BD-E5300, BD-D5300…). Phones without
+  an IR blaster don't see any of this.
+- **CH ∧ ∨ on HDMI / AV inputs** (0.3) no longer step through the TV's inputs: use Input.
+- **Several devices:** tap the name at the top to switch (the name shows only when there are several).
 
 ## Planned
 
-1. **IR:** the phone's own IR blaster, for devices with no network control (TV and DVD code sets).
+1. **IR:** more code sets (other Blu-ray / DVD players, soundbars, TVs).
 2. **Bluetooth:** keyboard and mouse (air-mouse pointer).
 3. **Casting:** phone photos, videos and music to the TV; screen mirroring.
 4. **Other media devices** in Home Assistant (`media_player.*`).

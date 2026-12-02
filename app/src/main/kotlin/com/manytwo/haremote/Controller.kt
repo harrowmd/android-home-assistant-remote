@@ -100,6 +100,11 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
     /** [direction]: AtvRemote.SHORT, START_LONG or END_LONG. Returns false if nothing could take it. */
     fun key(code: Int, direction: Int = AtvRemote.SHORT): Boolean {
         val d = device ?: return false
+        irTarget()?.let { set -> irButton(set, code)?.let { b ->
+            // The player gets the key by IR; a held key is sent once (IR has no "hold").
+            if (direction != AtvRemote.END_LONG) { did("${keyName(code)} (IR)"); IrBlaster.send(prefs.appContext, set, b) }
+            return true
+        } }
         if (direction != AtvRemote.END_LONG) did(keyName(code))
         return when (route) {
             Route.DIRECT -> { atv?.key(code, direction); true }
@@ -111,6 +116,54 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
             }
             Route.NONE -> false
         }
+    }
+
+    // ---- IR: a device on one of the TV's inputs, through this phone's IR blaster ----
+
+    private val irAvailable by lazy { IrBlaster.available(prefs.appContext).also { IrBlaster.beep = prefs.irBeep; IrBlaster.bursts = prefs.irBursts } }
+    /** Play/pause is one key on the remote but two on the player: alternate, starting with pause. */
+    private var irPlayNext = false
+
+    /**
+     * The IR code set of the device on the input the TV is showing, or null: no blaster, TV off,
+     * not on an input, or that input has no IR device set (hold it in the Input list).
+     */
+    fun irTarget(): IrBlaster.CodeSet? {
+        if (!irAvailable || power == false) return null
+        val d = device ?: return null
+        if (frontApp !in LIVE_TV_APPS) return null
+        val id = status.inputId.ifEmpty { return null }
+        val i = inputsCache?.firstOrNull { it.id == id } ?: return null
+        return IrBlaster.set(prefs.inputNote(d.id, i.label).ir)
+    }
+
+    private fun irButton(set: IrBlaster.CodeSet, code: Int): IrBlaster.Button? {
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            val k = if (irPlayNext) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE
+            irPlayNext = !irPlayNext
+            return set.keys[k]
+        }
+        return set.keys[code]
+    }
+
+    /** Send one of the IR device's other buttons (power, eject, disc menu…). */
+    fun irSend(set: IrBlaster.CodeSet, b: IrBlaster.Button): Boolean {
+        did("${b.label} (IR)")
+        return IrBlaster.send(prefs.appContext, set, b)
+    }
+
+    /** True if this phone has an IR blaster. */
+    val hasIr: Boolean get() = irAvailable.also { IrBlaster.beep = prefs.irBeep; IrBlaster.bursts = prefs.irBursts }
+
+    /**
+     * True when the TV shows an outside input (HDMI, AV…). There the TV's channel keys step
+     * through its inputs, which is never what you want from the remote's CH keys.
+     */
+    val onExternalInput: Boolean get() {
+        if (frontApp !in LIVE_TV_APPS) return false
+        val id = status.inputId.ifEmpty { return false }
+        val i = inputsCache?.firstOrNull { it.id == id } ?: return false
+        return !i.label.startsWith("TV")
     }
 
     /** Typing needs the direct link (HA's TV integration can't type into the TV). */
@@ -266,7 +319,8 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
     }
 
     private fun summary() {
-        val parts = if (power == false) emptyList() else listOf(playingLabel(), volumeLabel()).filter { it.isNotEmpty() }
+        val ir = irTarget()?.let { "IR → ${it.name}" }.orEmpty()
+        val parts = if (power == false) emptyList() else listOf(ir, playingLabel(), volumeLabel()).filter { it.isNotEmpty() }
         ui.onSummary(appLabel(), parts.joinToString("  ·  "))
     }
 

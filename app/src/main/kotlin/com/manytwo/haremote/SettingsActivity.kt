@@ -214,11 +214,28 @@ class SettingsActivity : Activity(), HaClient.Listener {
             text = "Vibrate on key press"; isChecked = prefs.vibrate
             setOnCheckedChangeListener { _, b -> prefs.vibrate = b }
         })
+        if (IrBlaster.available(this)) {
+            body.addView(CheckBox(this).apply {
+                text = "Beep when a key goes out by IR"; isChecked = prefs.irBeep
+                setOnCheckedChangeListener { _, b -> prefs.irBeep = b; IrBlaster.beep = b }
+            })
+            note("IR: each key press is sent")
+            val g = android.widget.RadioGroup(this)
+            for ((n, label) in listOf(1 to "Once: quickest, may be missed now and then",
+                                      2 to "Twice: like the device's own remote (usual)",
+                                      3 to "Three times: surest, but a key may act twice")) {
+                g.addView(android.widget.RadioButton(this).apply {
+                    id = View.generateViewId(); text = label; isChecked = prefs.irBursts == n
+                    setOnCheckedChangeListener { _, on -> if (on) { prefs.irBursts = n; IrBlaster.bursts = n } }
+                })
+            }
+            body.addView(g)
+        }
 
         heading("About")
         val ir = (getSystemService(CONSUMER_IR_SERVICE) as? ConsumerIrManager)?.hasIrEmitter() == true
         note("HA Remote ${BuildConfig.VERSION_NAME} (built ${BuildConfig.BUILD_TIME})\n" +
-            "This phone ${if (ir) "has" else "has no"} IR blaster (IR control comes in a later version).\n" +
+            "This phone ${if (ir) "has an IR blaster: hold an input in the Input list to work the device on it by IR" else "has no IR blaster"}.\n" +
             "Debug log: ${DebugLog.where}")
         val upd = note("")
         val ur = LinearLayout(this)

@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Only used on phones with an IR blaster (the feature below is optional). -->
+    <uses-permission android:name="android.permission.TRANSMIT_IR" />
     <!-- Not every phone has an IR blaster: the app works without one. -->
     <uses-feature android:name="android.hardware.consumerir" android:required="false" />
 

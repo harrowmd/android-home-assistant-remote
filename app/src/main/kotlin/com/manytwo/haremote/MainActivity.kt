@@ -119,6 +119,8 @@ class MainActivity : Activity(), Controller.Ui {
         shown = true; noLinkWarned = false
         val d = prefs.current()
         deviceName.text = d?.name ?: "No device"
+        // The name is only needed to switch between several devices: with one, it is just "TV".
+        deviceName.visibility = if (prefs.devices.size > 1) View.VISIBLE else View.GONE
         buildApps()
         buildPad()
         ctl.start(d)
@@ -384,10 +386,41 @@ class MainActivity : Activity(), Controller.Ui {
 
     private fun powerPressed() {
         if (tvOn == false) { send(KeyEvent.KEYCODE_POWER); toast("Turning the TV on", SWITCH_MS); return }   // no need to ask
+        ctl.irTarget()?.let { set -> irPowerMenu(set); return }
         AlertDialog.Builder(this).setTitle("Turn the TV off?")
             .setPositiveButton("Turn off") { _, _ -> send(KeyEvent.KEYCODE_POWER); toast("Turning the TV off", SWITCH_MS) }
             .setNeutralButton("Restart…") { _, _ -> confirmRestart() }
             .setNegativeButton("Cancel", null).show()
+    }
+
+    /** Power, on an input with an IR device: the TV, that device, or its other buttons. */
+    private fun irPowerMenu(set: IrBlaster.CodeSet) {
+        val power = set.extra.firstOrNull { it.label == "Power" }
+        val eject = set.extra.firstOrNull { it.label == "Eject" }
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "Turn the TV off" to { send(KeyEvent.KEYCODE_POWER); toast("Turning the TV off", SWITCH_MS) }
+        if (power != null) items += "${set.name}: power on / off" to { irSend(set, power) }
+        if (eject != null) items += "${set.name}: eject" to { irSend(set, eject) }
+        items += "${set.name}: more buttons…" to { irButtons(set) }
+        items += "Restart the TV…" to { confirmRestart() }
+        AlertDialog.Builder(this).setTitle("Power")
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    /** All of an IR device's buttons that aren't on the remote screen. The list stays open. */
+    private fun irButtons(set: IrBlaster.CodeSet) {
+        val dlg = AlertDialog.Builder(this).setTitle(set.name)
+            .setItems(set.extra.map { it.label }.toTypedArray(), null)
+            .setNegativeButton("Close", null).create()
+        dlg.setOnShowListener {
+            dlg.listView.setOnItemClickListener { _, v, i, _ -> buzz(v); irSend(set, set.extra[i]) }
+        }
+        dlg.show()
+    }
+
+    private fun irSend(set: IrBlaster.CodeSet, b: IrBlaster.Button) {
+        if (!ctl.irSend(set, b)) toast("Couldn't send by IR")
     }
 
     /** A full restart, for when the TV gets stuck or slow. Needs the TV's network debugging. */
@@ -430,7 +463,7 @@ class MainActivity : Activity(), Controller.Ui {
                     n.unused -> " · not in use"
                     n.name.isNotBlank() -> " · " + n.name
                     else -> ""
-                }
+                } + if (ctl.hasIr && IrBlaster.set(n.ir) != null) " · IR" else ""
                 t.setTextColor(cKeyText); t.alpha = if (n.unused) 0.35f else 1f
                 return t
             }
@@ -469,9 +502,27 @@ class MainActivity : Activity(), Controller.Ui {
             orientation = LinearLayout.VERTICAL; setPadding(24.dp(), 8.dp(), 24.dp(), 0)
             addView(name); addView(unused)
         }
-        AlertDialog.Builder(this).setTitle(input.label).setView(box)
+        // Phones with an IR blaster: the device on this input can be worked by IR.
+        val irIds = listOf("") + IrBlaster.SETS.map { it.id }
+        val irGroup = android.widget.RadioGroup(this)
+        if (ctl.hasIr) {
+            box.addView(TextView(this).apply {
+                text = "Control by this phone's IR blaster (arrows, OK, Back, play/pause, stop… go to it while the TV shows this input):"
+                textSize = 13f; setPadding(0, 12.dp(), 0, 4.dp())
+            })
+            irIds.forEachIndexed { k, id ->
+                irGroup.addView(android.widget.RadioButton(this).apply {
+                    this.id = View.generateViewId(); tag = id
+                    text = if (id.isEmpty()) "No (the TV's own remote keys)" else IrBlaster.set(id)!!.hint
+                    isChecked = id == note.ir || (k == 0 && IrBlaster.set(note.ir) == null)
+                })
+            }
+            box.addView(irGroup)
+        }
+        AlertDialog.Builder(this).setTitle(input.label).setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Save") { _, _ ->
-                prefs.setInputNote(devId, input.label, Prefs.InputNote(name.text.toString(), unused.isChecked)); changed()
+                val ir = if (ctl.hasIr) (irGroup.findViewById<View>(irGroup.checkedRadioButtonId)?.tag as? String).orEmpty() else note.ir
+                prefs.setInputNote(devId, input.label, Prefs.InputNote(name.text.toString(), unused.isChecked, ir)); changed()
             }
             .setNeutralButton("Clear") { _, _ -> prefs.setInputNote(devId, input.label, Prefs.InputNote()); changed() }
             .setNegativeButton("Cancel", null).show()
@@ -488,13 +539,17 @@ class MainActivity : Activity(), Controller.Ui {
         dimmable.add(v)
         var repeater: Runnable? = null
         var longSent = false
+        var irNow = false
         val longStart = Runnable { longSent = true; buzz(v); ctl.key(code, AtvRemote.START_LONG) }
         v.setOnTouchListener { view, e ->
             if (tvOff()) return@setOnTouchListener true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     view.alpha = 0.6f; buzz(view)
+                    // A key going out by IR has no "hold": send it straight away, not on release.
+                    irNow = !repeat && ctl.irTarget() != null
                     when {
+                        irNow -> send(code)
                         repeat -> {
                             send(code)
                             repeater = object : Runnable {
@@ -509,7 +564,7 @@ class MainActivity : Activity(), Controller.Ui {
                     repeater?.let { main.removeCallbacks(it) }; repeater = null
                     main.removeCallbacks(longStart)
                     if (e.actionMasked == MotionEvent.ACTION_UP) when {
-                        repeat -> {}
+                        irNow || repeat -> {}
                         long && longSent -> ctl.key(code, AtvRemote.END_LONG)
                         else -> send(code)
                     }
@@ -521,7 +576,13 @@ class MainActivity : Activity(), Controller.Ui {
     }
 
     private var lastWarn = 0L
+    private var chWarned = 0L
     private fun send(code0: Int) {
+        if ((code0 == KeyEvent.KEYCODE_CHANNEL_UP || code0 == KeyEvent.KEYCODE_CHANNEL_DOWN) && ctl.onExternalInput) {
+            val now = System.currentTimeMillis()
+            if (now - chWarned > 3000) { chWarned = now; toast("No channels on ${ctl.inputLabel().ifEmpty { "this input" }}: use Input to change input", 3500) }
+            return
+        }
         // In streaming apps the channel keys do nothing: there they move up / down instead.
         val code = when {
             ctl.onLiveTv -> code0
@@ -642,6 +703,8 @@ class MainActivity : Activity(), Controller.Ui {
 
     /** What "hold OK" does on the TV: opens the options for the item in focus. */
     private fun holdOk() {
+        // On an input with an IR device, Options is that device's Tools menu.
+        if (ctl.irTarget() != null) { ctl.key(KeyEvent.KEYCODE_MENU); return }
         ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.START_LONG)
         main.postDelayed({ ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.END_LONG) }, 1000)
     }

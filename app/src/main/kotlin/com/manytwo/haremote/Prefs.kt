@@ -39,6 +39,8 @@ enum class Route(val label: String) { DIRECT("Wi-Fi direct"), HA("via Home Assis
 /** All settings live on the phone only. Nothing personal is built into the app. */
 class Prefs(context: Context) {
     private val ctx = context.applicationContext
+    /** For system services (the IR blaster). */
+    val appContext: Context get() = ctx
     private val p = context.getSharedPreferences("remote", Context.MODE_PRIVATE)
 
     /**
@@ -90,18 +92,21 @@ class Prefs(context: Context) {
 
     fun deleteDevice(id: String) { devices = devices.filter { it.id != id } }
 
-    /** Your own note for one of a TV's inputs: a name ("DVD") and whether it's not in use. */
-    data class InputNote(val name: String = "", val unused: Boolean = false)
+    /**
+     * Your own note for one of a TV's inputs: a name ("DVD"), whether it's not in use, and the IR
+     * code set ([IrBlaster.SETS]) of the device on it, controlled by this phone's IR blaster.
+     */
+    data class InputNote(val name: String = "", val unused: Boolean = false, val ir: String = "")
 
     fun inputNote(deviceId: String, input: String): InputNote {
         val o = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}").optJSONObject(input) ?: return InputNote()
-        return InputNote(o.optString("name"), o.optBoolean("unused"))
+        return InputNote(o.optString("name"), o.optBoolean("unused"), o.optString("ir"))
     }
 
     fun setInputNote(deviceId: String, input: String, note: InputNote) {
         val all = org.json.JSONObject(p.getString("inputs:$deviceId", "{}") ?: "{}")
-        if (note.name.isBlank() && !note.unused) all.remove(input)
-        else all.put(input, org.json.JSONObject().put("name", note.name.trim()).put("unused", note.unused))
+        if (note.name.isBlank() && !note.unused && note.ir.isBlank()) all.remove(input)
+        else all.put(input, org.json.JSONObject().put("name", note.name.trim()).put("unused", note.unused).put("ir", note.ir))
         p.edit().putString("inputs:$deviceId", all.toString()).apply()
     }
 
@@ -115,6 +120,15 @@ class Prefs(context: Context) {
     var volumeKeys: Boolean
         get() = p.getBoolean("volume_keys", true)
         set(v) = p.edit().putBoolean("volume_keys", v).apply()
+
+    var irBeep: Boolean
+        get() = p.getBoolean("ir_beep", true)
+        set(v) = p.edit().putBoolean("ir_beep", v).apply()
+
+    /** IR: times each press is sent, 1-3 (see [IrBlaster.bursts]). */
+    var irBursts: Int
+        get() = p.getInt("ir_bursts", 2).coerceIn(1, 3)
+        set(v) = p.edit().putInt("ir_bursts", v.coerceIn(1, 3)).apply()
 
     var vibrate: Boolean
         get() = p.getBoolean("vibrate", true)
