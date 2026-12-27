@@ -219,6 +219,18 @@ class SettingsActivity : Activity(), HaClient.Listener {
                 text = "Beep when a key goes out by IR"; isChecked = prefs.irBeep
                 setOnCheckedChangeListener { _, b -> prefs.irBeep = b; IrBlaster.beep = b }
             })
+            note("IR: buzz when a key goes out (tap one to feel it)")
+            val bz = android.widget.RadioGroup(this)
+            for ((ms, label) in listOf(0 to "No buzz (the IR flash still shows)", 150 to "Short",
+                                       400 to "Long (usual)", 600 to "Very long")) {
+                bz.addView(android.widget.RadioButton(this).apply {
+                    id = View.generateViewId(); text = label; isChecked = prefs.irBuzzMs == ms
+                    setOnCheckedChangeListener { _, on ->
+                        if (on) { prefs.irBuzzMs = ms; if (ms > 0) buzzFor(ms) }
+                    }
+                })
+            }
+            body.addView(bz)
             note("IR: each key press is sent")
             val g = android.widget.RadioGroup(this)
             for ((n, label) in listOf(1 to "Once: quickest, may be missed now and then",
@@ -243,6 +255,11 @@ class SettingsActivity : Activity(), HaClient.Listener {
         button("GitHub page", ur) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updater.PAGE))) }
         body.addView(ur)
     }
+
+    private fun buzzFor(ms: Int) = try {
+        getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            ?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+    } catch (_: Exception) {}
 
     private fun showDevices() {
         devicesBox.removeAllViews()

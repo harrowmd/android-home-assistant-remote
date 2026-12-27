@@ -131,16 +131,16 @@ class MainActivity : Activity(), Controller.Ui {
         infoIcon.text = "IR"; infoIcon.textSize = 15f; infoIcon.setTextColor(cBg)
         infoIcon.background = round(cAccent, 10.dp().toFloat())
         main.postDelayed(irFlashEnd, 350)
-        if (prefs.vibrate) firmBuzz()
+        if (prefs.vibrate && prefs.irBuzzMs > 0) firmBuzz(prefs.irBuzzMs)
     }
 
     /**
-     * A clear 40 ms buzz. The normal key "tap" is too faint to feel on some phones (Pilot 6);
-     * this one confirms that a key really went out by IR.
+     * A clear buzz of [ms] (Settings → Options). The normal key "tap" is too faint to feel on some
+     * phones: on the Pilot 6 only about 0.4 s or more can be felt.
      */
-    private fun firmBuzz() = try {
+    private fun firmBuzz(ms: Int) = try {
         val vib = getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
-        vib?.vibrate(android.os.VibrationEffect.createOneShot(40, 255))
+        vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), 255))
     } catch (_: Exception) {}
 
     private var shown = false

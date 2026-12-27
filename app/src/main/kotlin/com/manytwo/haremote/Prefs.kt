@@ -127,6 +127,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("ir_beep", true)
         set(v) = p.edit().putBoolean("ir_beep", v).apply()
 
+    /** IR: buzz length (ms) when a key goes out by IR; 0 = no buzz. Short buzzes can't be felt on the Pilot 6. */
+    var irBuzzMs: Int
+        get() = p.getInt("ir_buzz_ms", 400)
+        set(v) = p.edit().putInt("ir_buzz_ms", v).apply()
+
     /** IR: times each press is sent, 1-3 (see [IrBlaster.bursts]). */
     var irBursts: Int
         get() = p.getInt("ir_bursts", 2).coerceIn(1, 3)
