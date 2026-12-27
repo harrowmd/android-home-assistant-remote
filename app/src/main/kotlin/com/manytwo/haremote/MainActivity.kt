@@ -55,6 +55,8 @@ private const val SWITCH_MS = 10_000L
 private const val NO_LINK_MS = 8_000L
 /** A key that found no link: wait this long for it to come back before saying "No connection". */
 private const val KEY_GRACE_MS = 2_500L
+/** Time between repeats of a held arrow / volume key (0.5.3: 180 ms, was 120: the TV overshot and went quiet). */
+private const val REPEAT_MS = 180L
 private const val REQ_SETTINGS = 1
 
 class MainActivity : Activity(), Controller.Ui {
@@ -636,7 +638,7 @@ class MainActivity : Activity(), Controller.Ui {
                         repeat -> {
                             send(code)
                             repeater = object : Runnable {
-                                override fun run() { send(code); main.postDelayed(this, 120) }
+                                override fun run() { send(code); main.postDelayed(this, REPEAT_MS) }
                             }.also { main.postDelayed(it, 450) }
                         }
                         long -> { longSent = false; main.postDelayed(longStart, 500) }
