@@ -111,9 +111,11 @@ class AtvRemote(
                 // still works: keys keep arriving. Don't drop it (the "No connection" flash on held
                 // arrows). Probe with a harmless message instead: a dead link fails the write or the
                 // next read. Only after QUIET_MAX silent spells in a row start over.
-                quiet++
+                // While keys are going out the TV is busy, not gone: that silence doesn't count.
+                val busy = System.currentTimeMillis() - lastSent < 20_000
+                if (busy) quiet = 0 else quiet++
                 if (quiet >= QUIET_MAX || !send(PbOut().msg(9, PbOut().int(1, 0)))) throw e
-                DebugLog.add("ATV", "TV quiet for ${quiet * 20} s: link kept")
+                DebugLog.add("ATV", if (busy) "TV quiet while keys go out: link kept" else "TV quiet, idle ${quiet * 20} s: link kept")
                 continue
             }
             quiet = 0
@@ -181,14 +183,17 @@ class AtvRemote(
         }
     }
 
-    private fun send(m: PbOut): Boolean {
+    /** When a key, text or app link last went out (see session(): a busy TV may stop pinging). */
+    @Volatile private var lastSent = 0L
+
+    private fun send(m: PbOut, user: Boolean = false): Boolean {
         val s = socket ?: return false
-        return try { PbMsg.writeFrame(s.outputStream, m); true } catch (e: Exception) {
+        return try { PbMsg.writeFrame(s.outputStream, m); if (user) lastSent = System.currentTimeMillis(); true } catch (e: Exception) {
             DebugLog.add("ATV", "send failed: ${e.message}"); try { s.close() } catch (_: Exception) {}; false
         }
     }
 
-    private fun sendAsync(m: PbOut) { try { sender.execute { send(m) } } catch (_: Exception) {} }
+    private fun sendAsync(m: PbOut) { try { sender.execute { send(m, user = true) } } catch (_: Exception) {} }
 
     /** An Android key code (KeyEvent.KEYCODE_…); [direction] SHORT, START_LONG or END_LONG. */
     fun key(code: Int, direction: Int = SHORT) {
