@@ -104,13 +104,20 @@ object IrBlaster {
         try { android.media.ToneGenerator(android.media.AudioManager.STREAM_SYSTEM, 60) } catch (_: Exception) { null }
     }
 
+    /**
+     * Called after each IR send (any thread), so the screen can show it: the blaster gives no
+     * sign, and on a phone set to silent the beep can't be heard.
+     */
+    @Volatile var onSent: (() -> Unit)? = null
+
     /** Send one button. False if the phone has no blaster or sending failed. */
     fun send(context: Context, set: CodeSet, button: Button): Boolean = try {
         val ir = context.getSystemService(ConsumerIrManager::class.java)
         if (ir == null || !ir.hasIrEmitter()) false
         else {
             if (beep) tone?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 60)
-            ir.transmit(38000, set.send(button.bits, bursts)); DebugLog.add("IR", "${set.name}: ${button.label}"); true
+            ir.transmit(38000, set.send(button.bits, bursts)); DebugLog.add("IR", "${set.name}: ${button.label}")
+            onSent?.invoke(); true
         }
     } catch (e: Exception) { DebugLog.add("IR", "send ${button.label} FAILED: $e"); false }
 }

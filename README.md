@@ -67,6 +67,11 @@ connection, debug log, self-update), with a new screen made for remote control.
   Options), where you can also choose to send each press once, twice (usual) or three times.
   Code sets built in so far: Samsung Blu-ray / DVD (BD-F5100, BD-E5300, BD-D5300…). Phones without
   an IR blaster don't see any of this.
+- **0.5:** on an IR input, hold **Options** for a menu: Tools menu, Eject, More buttons… (also
+  still under a held Power). Each key sent by IR flashes a bright **IR** where the ⓘ is, with a
+  firm buzz (if "Vibrate on key press" is on): the beep is silent when the phone is on silent.
+  Wi-Fi link: TCL TVs go quiet (no pings) for a while as keys come in; the app no longer drops
+  the link for that, and a key that finds no link waits 2.5 s before saying "No connection".
 - **CH ∧ ∨ on HDMI / AV inputs** (0.3) no longer step through the TV's inputs: use Input.
 - **Computer on an input: keyboard & touchpad over Wi-Fi** (new in 0.4), e.g. a Raspberry Pi on
   HDMI 2. Install the small helper on the computer (below), then hold Input, hold that input and

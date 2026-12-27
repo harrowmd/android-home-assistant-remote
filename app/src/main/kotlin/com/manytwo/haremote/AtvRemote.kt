@@ -34,6 +34,8 @@ class AtvRemote(
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var running = false
+    /** Silent 20 s spells in a row before the link counts as dead (see session()). */
+    private val QUIET_MAX = 4
     @Volatile var connected = false
         private set
     private var retryMs = 1000L
@@ -102,8 +104,19 @@ class AtvRemote(
         s.soTimeout = 20_000          // the TV pings every ~5 s; silence this long = link dead
         val inp = s.inputStream
         DebugLog.add("ATV", "connected to $host")
+        var quiet = 0
         while (running) {
-            val m = PbMsg.readFrame(inp)
+            val m = try { PbMsg.readFrame(inp) } catch (e: java.net.SocketTimeoutException) {
+                // TCL TVs stop pinging for a while, mostly while keys are coming in, yet the link
+                // still works: keys keep arriving. Don't drop it (the "No connection" flash on held
+                // arrows). Probe with a harmless message instead: a dead link fails the write or the
+                // next read. Only after QUIET_MAX silent spells in a row start over.
+                quiet++
+                if (quiet >= QUIET_MAX || !send(PbOut().msg(9, PbOut().int(1, 0)))) throw e
+                DebugLog.add("ATV", "TV quiet for ${quiet * 20} s: link kept")
+                continue
+            }
+            quiet = 0
             heard = true; droppedSilently = 0
             handle(m)
         }

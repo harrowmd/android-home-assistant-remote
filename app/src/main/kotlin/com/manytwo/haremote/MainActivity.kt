@@ -53,6 +53,8 @@ private const val DIM = 0.22f
 private const val SWITCH_MS = 10_000L
 /** How long the link may be down before the "No connection" bubble shows by itself. */
 private const val NO_LINK_MS = 8_000L
+/** A key that found no link: wait this long for it to come back before saying "No connection". */
+private const val KEY_GRACE_MS = 2_500L
 private const val REQ_SETTINGS = 1
 
 class MainActivity : Activity(), Controller.Ui {
@@ -65,6 +67,8 @@ class MainActivity : Activity(), Controller.Ui {
     private lateinit var usersRow: LinearLayout
     private lateinit var sumMain: TextView
     private lateinit var sumDetail: TextView
+    /** The ⓘ in the status strip: flashes "IR" for each key sent by IR. */
+    private lateinit var infoIcon: TextView
     private var routeNow = Route.NONE
     private var routeDetail = ""
     private lateinit var infoLayer: FrameLayout
@@ -110,7 +114,34 @@ class MainActivity : Activity(), Controller.Ui {
         window.statusBarColor = cBg
         window.navigationBarColor = cBg
         setContentView(withBubble(build()).also { keepClearOfBars(it) })
+        IrBlaster.onSent = { main.post { irSent() } }
     }
+
+    override fun onDestroy() {
+        if (IrBlaster.onSent != null) IrBlaster.onSent = null
+        super.onDestroy()
+    }
+
+    private val irFlashEnd = Runnable { infoIcon.text = "ⓘ"; infoIcon.textSize = 22f; infoIcon.setTextColor(cDim); infoIcon.background = null }
+
+    /** Each key sent by IR: the ⓘ shows a bright "IR" for a moment, and a firm buzz (if vibrate is on). */
+    private fun irSent() {
+        if (!::infoIcon.isInitialized) return
+        main.removeCallbacks(irFlashEnd)
+        infoIcon.text = "IR"; infoIcon.textSize = 15f; infoIcon.setTextColor(cBg)
+        infoIcon.background = round(cAccent, 10.dp().toFloat())
+        main.postDelayed(irFlashEnd, 350)
+        if (prefs.vibrate) firmBuzz()
+    }
+
+    /**
+     * A clear 40 ms buzz. The normal key "tap" is too faint to feel on some phones (Pilot 6);
+     * this one confirms that a key really went out by IR.
+     */
+    private fun firmBuzz() = try {
+        val vib = getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        vib?.vibrate(android.os.VibrationEffect.createOneShot(40, 255))
+    } catch (_: Exception) {}
 
     private var shown = false
 
@@ -199,7 +230,8 @@ class MainActivity : Activity(), Controller.Ui {
         sumDetail = TextView(this).apply { textSize = 13f; setTextColor(cDim); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         sumBox.addView(sumMain); sumBox.addView(sumDetail)
         strip.addView(sumBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        strip.addView(TextView(this).apply { text = "ⓘ"; textSize = 22f; setTextColor(cDim); gravity = Gravity.CENTER },
+        infoIcon = TextView(this).apply { text = "ⓘ"; textSize = 22f; setTextColor(cDim); gravity = Gravity.CENTER }
+        strip.addView(infoIcon,
             LinearLayout.LayoutParams(40.dp(), 40.dp()))
         root.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 2.dp() })
 
@@ -430,6 +462,19 @@ class MainActivity : Activity(), Controller.Ui {
             .setNegativeButton("Cancel", null).show()
     }
 
+    /** Options, on an input with an IR device: its Tools menu, eject, or all its other buttons. */
+    private fun irOptionsMenu(set: IrBlaster.CodeSet) {
+        val tools = set.extra.firstOrNull { it.label == "Tools" }
+        val eject = set.extra.firstOrNull { it.label == "Eject" }
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (tools != null) items += "Tools menu" to { irSend(set, tools) }
+        if (eject != null) items += "Eject" to { irSend(set, eject) }
+        items += "More buttons…" to { irButtons(set) }
+        AlertDialog.Builder(this).setTitle(set.name)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
     /** All of an IR device's buttons that aren't on the remote screen. The list stays open. */
     private fun irButtons(set: IrBlaster.CodeSet) {
         val dlg = AlertDialog.Builder(this).setTitle(set.name)
@@ -629,9 +674,15 @@ class MainActivity : Activity(), Controller.Ui {
             else -> code0
         }
         if (!ctl.key(code)) {
-            val now = System.currentTimeMillis()
-            if (now - lastWarn > 3000) { lastWarn = now; noConnection() }
+            // The link is often back within a second or two (the TV restarts it): only say
+            // "No connection" if it's still down after KEY_GRACE_MS.
+            main.removeCallbacks(keyNoLink); main.postDelayed(keyNoLink, KEY_GRACE_MS)
         }
+    }
+
+    private val keyNoLink = Runnable {
+        val now = System.currentTimeMillis()
+        if (routeNow == Route.NONE && shown && now - lastWarn > 3000) { lastWarn = now; noConnection() }
     }
 
     /** True if the phone is on Wi-Fi (or Ethernet) right now. */
@@ -747,7 +798,7 @@ class MainActivity : Activity(), Controller.Ui {
     /** What "hold OK" does on the TV: opens the options for the item in focus. */
     private fun holdOk() {
         // On an input with an IR device, Options is that device's Tools menu.
-        if (ctl.irTarget() != null) { ctl.key(KeyEvent.KEYCODE_MENU); return }
+        ctl.irTarget()?.let { set -> irOptionsMenu(set); return }
         ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.START_LONG)
         main.postDelayed({ ctl.key(KeyEvent.KEYCODE_DPAD_CENTER, AtvRemote.END_LONG) }, 1000)
     }

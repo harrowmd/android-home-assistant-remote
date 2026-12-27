@@ -14,8 +14,8 @@ android {
         applicationId = "com.manytwo.haremote"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4"
+        versionCode = 8
+        versionName = "0.5"
         buildConfigField("String", "BUILD_TIME",
             "\"" + SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date()) + "\"")
     }
