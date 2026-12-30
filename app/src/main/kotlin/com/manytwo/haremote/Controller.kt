@@ -266,6 +266,23 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         report()
     }
     override fun onAtvPower(on: Boolean) { power = on; ui.onPower(on); summary() }
+
+    /**
+     * The TV's remote service keeps refusing us while the TV is up: on TCL it can hang until the
+     * TV restarts. Restart just that service through network debugging (tested 30 Dec 2026: the
+     * TV starts it again by itself within ~10 s; the start command is a backup), then retry.
+     */
+    override fun onAtvStuck(tries: Int, forMs: Long) {
+        if (adb == null) return
+        DebugLog.add("ATV", "remote service not answering for ${forMs / 1000} s ($tries tries): restarting it via network debugging")
+        adbRun("am force-stop $TV_REMOTE_PKG; sleep 2; am start-foreground-service -a com.android.athome.START_SERVICE -n $TV_REMOTE_PKG/.RemoteService",
+            "restart the TV's remote service") { out ->
+            if (out == null) return@adbRun     // TV off or no network debugging: logged by adbRun
+            DebugLog.add("ATV", "TV remote service restarted: ${out.trim().take(160)}")
+            ui.onMessage("The TV's remote service had stopped: restarted it")
+            main.postDelayed({ atv?.retrySoon() }, 4_000)
+        }
+    }
     override fun onAtvVolume(level: Int, max: Int, muted: Boolean) {
         volLevel = level; volMax = max; this.muted = muted
         ui.onVolume(level, max, muted); summary()
@@ -549,6 +566,8 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
 
         private val POLL = Any()
         private const val POLL_MS = 5_000L
+        /** The TV app that runs the Android TV remote service (ports 6466/6467). */
+        private const val TV_REMOTE_PKG = "com.google.android.tv.remote.service"
         private const val POLL_FAIL_MS = 30_000L
         /** How often an open remote merges the TV's last 24 hours into the shared history. */
         private const val MERGE_MS = 15 * 60_000L

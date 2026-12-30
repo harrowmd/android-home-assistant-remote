@@ -73,6 +73,11 @@ connection, debug log, self-update), with a new screen made for remote control.
   default, as short buzzes can't be felt on the Pilot 6): the beep is silent when the phone is on silent.
   Wi-Fi link: TCL TVs go quiet (no pings) for a while as keys come in; the app no longer drops
   the link for that, and a key that finds no link waits 2.5 s before saying "No connection".
+- **0.5.5: self-repair of the TV's remote service.** On TCL the TV's own remote service can hang
+  while the TV runs on (every link refused or reset, until the TV restarts; seen 30 Dec 2026). After
+  30 s of that the app restarts just that service through network debugging (at most every 5 min)
+  and reconnects, showing "The TV's remote service had stopped: restarted it". Needs network
+  debugging allowed, as for apps and inputs.
 - **CH ∧ ∨ on HDMI / AV inputs** (0.3) no longer step through the TV's inputs: use Input.
 - **Computer on an input: keyboard & touchpad over Wi-Fi** (new in 0.4), e.g. a Raspberry Pi on
   HDMI 2. Install the small helper on the computer (below), then hold Input, hold that input and

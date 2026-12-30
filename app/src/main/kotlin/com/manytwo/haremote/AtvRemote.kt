@@ -23,12 +23,16 @@ class AtvRemote(
         fun onAtvApp(packageName: String) {}
         /** A text box on the TV holds [text]; [wantsTyping]: the TV asked for a keyboard now. */
         fun onAtvTextField(text: String, label: String, wantsTyping: Boolean) {}
+        /** The TV's remote service has refused this phone for a while (it can hang on TCL TVs). */
+        fun onAtvStuck(tries: Int, forMs: Long) {}
     }
 
     companion object {
         // Features we offer: ping 1, key 2, ime 4, power 32, volume 64, app link 512.
         private const val FEATURES = 1 or 2 or 4 or 32 or 64 or 512
         const val SHORT = 3; const val START_LONG = 1; const val END_LONG = 2
+        private const val STUCK_MS = 30_000L
+        private const val STUCK_AGAIN_MS = 5 * 60_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -44,6 +48,10 @@ class AtvRemote(
     @Volatile private var heard = false
     /** Links in a row the TV opened, then closed without a word: it has forgotten this phone. */
     private var droppedSilently = 0
+    /** Failed links in a row (not "pair again") and since when; last time we asked for a repair. */
+    private var fails = 0
+    private var failSince = 0L
+    private var lastStuck = 0L
     private var thread: Thread? = null
 
     // From the TV's last text-box message; needed to type into that box.
@@ -58,6 +66,13 @@ class AtvRemote(
         if (running) return
         running = true
         thread = Thread({ loop() }, "atv-remote").also { it.start() }
+    }
+
+    /** Try the link again now (e.g. after the TV's remote service was restarted). */
+    fun retrySoon() {
+        if (!running || connected) return
+        retryMs = 1000L
+        thread?.interrupt()
     }
 
     fun stop() {
@@ -80,6 +95,18 @@ class AtvRemote(
                           else e.message ?: e.javaClass.simpleName
                 DebugLog.add("ATV", "link to $host lost: ${e.javaClass.simpleName}: $msg; again in ${retryMs / 1000.0} s")
                 setState(false, if (msg.contains("pair", true)) msg else "No Wi-Fi link to the TV")
+                // TCL: the remote service can hang (refuses or resets every link) while the TV runs
+                // on; only a restart of that service brings it back. Ask for one after 30 s of it,
+                // at most every 5 min. Not for "pair again": a restart doesn't fix that.
+                if (msg.contains("pair", true)) fails = 0 else {
+                    val now = System.currentTimeMillis()
+                    if (fails++ == 0) failSince = now
+                    if (fails >= 4 && now - failSince >= STUCK_MS && now - lastStuck >= STUCK_AGAIN_MS) {
+                        lastStuck = now
+                        val n = fails; val t = now - failSince
+                        main.post { listener.onAtvStuck(n, t) }
+                    }
+                }
             } finally {
                 try { socket?.close() } catch (_: Exception) {}
                 socket = null
@@ -119,7 +146,7 @@ class AtvRemote(
                 continue
             }
             quiet = 0
-            heard = true; droppedSilently = 0
+            heard = true; droppedSilently = 0; fails = 0
             handle(m)
         }
     }
