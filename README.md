@@ -73,6 +73,11 @@ connection, debug log, self-update), with a new screen made for remote control.
   default, as short buzzes can't be felt on the Pilot 6): the beep is silent when the phone is on silent.
   Wi-Fi link: TCL TVs go quiet (no pings) for a while as keys come in; the app no longer drops
   the link for that, and a key that finds no link waits 2.5 s before saying "No connection".
+- **0.5.6: daily update check.** About 30 minutes after the first use of the day, HA Remote looks
+  on GitHub for a newer release (at most once a day) and asks: **Install**, **Skip this version** or
+  **Later** (ask again tomorrow). Switch it off in Settings → About. Settings → Check for update still
+  offers any newer release, skipped or not. Also: no "tick Always allow" message and no
+  remote-service repair while the TV is off (the TV can't show its Allow box then).
 - **0.5.5: self-repair of the TV's remote service.** On TCL the TV's own remote service can hang
   while the TV runs on (every link refused or reset, until the TV restarts; seen 30 Dec 2026). After
   30 s of that the app restarts just that service through network debugging (at most every 5 min)

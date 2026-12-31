@@ -147,6 +147,34 @@ class Prefs(context: Context) {
         get() = p.getBoolean("vibrate", true)
         set(v) = p.edit().putBoolean("vibrate", v).apply()
 
+    /** Look for a new release on GitHub by itself (at most once a day). */
+    var autoUpdate: Boolean
+        get() = p.getBoolean("auto_update", true)
+        set(v) = p.edit().putBoolean("auto_update", v).apply()
+
+    /** After a failed update check: not before this time (ms since 1970). */
+    var nextUpdateCheck: Long
+        get() = p.getLong("next_update_check", 0L)
+        set(v) = p.edit().putLong("next_update_check", v).apply()
+
+    /** The day (yyyyMMdd) the app was last opened, and when it was first opened that day. */
+    var useDay: String
+        get() = p.getString("use_day", "") ?: ""
+        set(v) = p.edit().putString("use_day", v).apply()
+    var firstUseToday: Long
+        get() = p.getLong("first_use_today", 0L)
+        set(v) = p.edit().putLong("first_use_today", v).apply()
+
+    /** The day (yyyyMMdd) the daily update check last got an answer from GitHub. */
+    var checkedDay: String
+        get() = p.getString("checked_day", "") ?: ""
+        set(v) = p.edit().putString("checked_day", v).apply()
+
+    /** A release the user chose to skip: the daily check doesn't offer it again. */
+    var skippedVersion: String
+        get() = p.getString("skipped_version", "") ?: ""
+        set(v) = p.edit().putString("skipped_version", v).apply()
+
     /** Swipe pad instead of arrow buttons. */
     var touchpad: Boolean
         get() = p.getBoolean("touchpad", false)

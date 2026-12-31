@@ -64,6 +64,68 @@ object Updater {
         }.start()
     }
 
+    private const val RETRY_MS = 60 * 60_000L
+    /** Wait this long after the first use of the day, so the question doesn't get in the way. */
+    const val AFTER_FIRST_USE_MS = 30 * 60_000L
+
+    private fun today() = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+
+    /**
+     * Note the first use of the day; return how long until today's check is due
+     * (0 = now, -1 = off or already done today).
+     */
+    fun dueIn(prefs: Prefs): Long {
+        if (!prefs.autoUpdate) return -1
+        val now = System.currentTimeMillis()
+        val day = today()
+        if (prefs.useDay != day) { prefs.useDay = day; prefs.firstUseToday = now }
+        if (prefs.checkedDay == day) return -1
+        var due = prefs.firstUseToday + AFTER_FIRST_USE_MS
+        val retry = prefs.nextUpdateCheck          // after a failed check: not before this
+        if (retry > due && retry - now <= RETRY_MS) due = retry
+        return (due - now).coerceAtLeast(0)
+    }
+
+    /**
+     * The daily check: at most once a day, about 30 min after the first use of the day, look for a
+     * newer release and ask Install / Skip / Later. A failed check (no internet) tries again an hour
+     * later. A skipped version isn't offered again.
+     */
+    fun autoCheck(a: Activity, prefs: Prefs) {
+        if (dueIn(prefs) != 0L) return
+        prefs.nextUpdateCheck = System.currentTimeMillis() + RETRY_MS
+        latest { rel, err ->
+            if (rel == null) { DebugLog.add("APP", "daily update check failed: $err"); return@latest }
+            prefs.nextUpdateCheck = 0L
+            val newer = newer(rel.version, BuildConfig.VERSION_NAME)
+            DebugLog.add("APP", "daily update check: latest ${rel.version}, this ${BuildConfig.VERSION_NAME}" +
+                if (newer && rel.version == prefs.skippedVersion) " (skipped by the user)" else "")
+            if (!newer || rel.version == prefs.skippedVersion || rel.apkUrl == null) { prefs.checkedDay = today(); return@latest }
+            if (a.isFinishing || a.isDestroyed) return@latest      // closed meanwhile: ask next time it opens
+            prefs.checkedDay = today()
+            android.app.AlertDialog.Builder(a)
+                .setTitle("HA Remote ${rel.version} is out")
+                .setMessage("You have ${BuildConfig.VERSION_NAME}.\n\n" + rel.notes.take(1200) +
+                    "\n\nInstall it now?")
+                .setPositiveButton("Install") { _, _ ->
+                    if (!canInstall(a)) { prefs.checkedDay = ""; return@setPositiveButton }   // ask again on return
+                    Toast.makeText(a, "Downloading HA Remote ${rel.version}…", Toast.LENGTH_SHORT).show()
+                    install(a, rel, {}) { e ->
+                        Toast.makeText(a.applicationContext, e?.let { "Update failed: $it" } ?: "Installing ${rel.version}…",
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Skip this version") { _, _ ->
+                    prefs.skippedVersion = rel.version
+                    DebugLog.add("APP", "update ${rel.version} skipped")
+                    Toast.makeText(a, "Skipped ${rel.version}. Settings → Check for update still offers it.",
+                        Toast.LENGTH_LONG).show()
+                }
+                .setNeutralButton("Later", null)
+                .show()
+        }
+    }
+
     /** Is [a] newer than [b]? Compares "0.10.2" style numbers part by part. */
     fun newer(a: String, b: String): Boolean {
         val x = a.split('.', '-').map { it.toIntOrNull() ?: 0 }

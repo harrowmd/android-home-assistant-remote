@@ -249,6 +249,10 @@ class SettingsActivity : Activity(), HaClient.Listener {
         note("HA Remote ${BuildConfig.VERSION_NAME} (built ${BuildConfig.BUILD_TIME})\n" +
             "This phone ${if (ir) "has an IR blaster: hold an input in the Input list to work the device on it by IR" else "has no IR blaster"}.\n" +
             "Debug log: ${DebugLog.where}")
+        body.addView(CheckBox(this).apply {
+            text = "Check for updates by itself (once a day, about 30 min after first use) and ask before installing"; isChecked = prefs.autoUpdate
+            setOnCheckedChangeListener { _, b -> prefs.autoUpdate = b; if (b) { prefs.nextUpdateCheck = 0L; prefs.checkedDay = "" } }
+        })
         val upd = note("")
         val ur = LinearLayout(this)
         button("Check for update", ur) { checkUpdate(upd) }

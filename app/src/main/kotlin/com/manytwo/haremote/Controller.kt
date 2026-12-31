@@ -71,7 +71,11 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
         startedAt = System.currentTimeMillis()
         users = emptyList()
         adb = if (d != null && d.host.isNotBlank()) AdbShell(d.host).also {
-            it.onAllowNeeded = { main.post { ui.onMessage("On the TV: tick \"Always allow\", then Allow.\nNo box? Go to the TV's home screen.") } }
+            it.onAllowNeeded = { main.post {
+                // The TV can't show its "Allow?" box while it's off: say so only once it's on.
+                if (power == false) DebugLog.add("ADB", "TV is off: not asking to allow this phone now")
+                else ui.onMessage("On the TV: tick \"Always allow\", then Allow.\nNo box? Go to the TV's home screen.")
+            } }
         } else null
         if (d != null && d.paired) atv = AtvRemote(d.host, d.fingerprint, this).also { it.start() }
         else atvDetail = if (d == null) "No device: add one in Settings" else "Not paired: pair it in Settings"
@@ -274,6 +278,7 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
      */
     override fun onAtvStuck(tries: Int, forMs: Long) {
         if (adb == null) return
+        if (power == false) { DebugLog.add("ATV", "remote link down but the TV is off: no repair needed"); return }
         DebugLog.add("ATV", "remote service not answering for ${forMs / 1000} s ($tries tries): restarting it via network debugging")
         adbRun("am force-stop $TV_REMOTE_PKG; sleep 2; am start-foreground-service -a com.android.athome.START_SERVICE -n $TV_REMOTE_PKG/.RemoteService",
             "restart the TV's remote service") { out ->
@@ -454,9 +459,11 @@ class Controller(private val prefs: Prefs, private val ui: Ui) : AtvRemote.Liste
     /** Said once per start, not on every poll. */
     @Volatile private var notAllowedShown = false
     private fun notAllowed() {
-        if (notAllowedShown) return
-        notAllowedShown = true
-        main.post { ui.onMessage(AdbShell.NOT_ALLOWED_HELP) }
+        main.post {
+            if (notAllowedShown || power == false) return@post     // off: tell them once it's on
+            notAllowedShown = true
+            ui.onMessage(AdbShell.NOT_ALLOWED_HELP)
+        }
     }
 
     private fun poll(g: Int) {

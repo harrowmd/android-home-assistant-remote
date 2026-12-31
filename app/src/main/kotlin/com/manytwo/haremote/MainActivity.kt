@@ -146,6 +146,7 @@ class MainActivity : Activity(), Controller.Ui {
     } catch (_: Exception) {}
 
     private var shown = false
+    private val updateCheck = Runnable { if (shown && !isFinishing) Updater.autoCheck(this, prefs) }
 
     override fun onResume() {
         super.onResume()
@@ -173,11 +174,15 @@ class MainActivity : Activity(), Controller.Ui {
             override fun onAvailable(network: Network) { main.post { ctl.networkBack() } }
         }.also { cm.registerDefaultNetworkCallback(it) }
         if (prefs.devices.isEmpty()) main.postDelayed({ if (!isFinishing) openSettings() }, 600)
+        else Updater.dueIn(prefs).takeIf { it >= 0 }?.let { ms ->
+            // Due now: ask a few seconds after opening. Due later: ask then, if the remote is still open.
+            main.postDelayed(updateCheck, ms.coerceAtLeast(3000))
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        shown = false; main.removeCallbacks(noLinkCheck)
+        shown = false; main.removeCallbacks(noLinkCheck); main.removeCallbacks(updateCheck)
         PcLink.listener = null
         PcLink.stop()
         pcMode = null
